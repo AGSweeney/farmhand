@@ -44,7 +44,7 @@ ssh HOST 'uname -a; nproc 2>/dev/null || sysctl -n hw.ncpu; free -g 2>/dev/null 
 Write a table for the user: host, OS, CPU threads, RAM, free disk, compiler and version, C library
 (glibc or musl: `ldd --version 2>&1 | head -1`), CMake. Point out what is missing for the user's
 projects (e.g. `sudo apt install build-essential cmake ninja-build git`, musl systems with apk: `apk add build-base
-cmake ninja`, macOS `xcode-select --install` then `brew install cmake ninja`). Installing packages
+cmake ninja`, macOS `xcode-select --install` then `brew install cmake ninja`, plus `brew install macmon` so `crun json` can report the Apple Silicon CPU temperature without root). Installing packages
 needs the user's consent and usually their password: ask them to run it, or to allow you.
 
 The differences between hosts (GCC versions, Clang, musl, ARM64) are a feature: note them.
