@@ -306,7 +306,7 @@ json() {
         thr=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
         while read -r k v _; do case $k in MemTotal:) mt=$v ;; MemAvailable:) ma=$v ;; esac; done < /proc/meminfo
     elif command -v sysctl > /dev/null; then   # macOS
-        b=$(sysctl -n kern.boottime | sed 's/.*sec = \([0-9]*\).*/\1/'); up=$((NOW - b))
+        b=$(sysctl -n kern.boottime | sed 's/^{ sec = \([0-9]*\),.*/\1/'); up=$((NOW - b))
         set -- $(sysctl -n vm.loadavg); l1=$2; l5=$3; l15=$4
         thr=$(sysctl -n hw.ncpu); mt=$(( $(sysctl -n hw.memsize) / 1024 ))
         pg=$(sysctl -n hw.pagesize 2>/dev/null || echo 4096)
