@@ -17,7 +17,8 @@ jobs:
       - name: Build (MSVC, static runtime)
         shell: pwsh
         run: |
-          cmake -S host/win -B build -G "Visual Studio 17 2022" -A x64 -DCRUN_TEST_TOOLS=OFF
+          # no -G: CMake picks the runner's installed Visual Studio (windows-latest moves between versions)
+          cmake -S host/win -B build -A x64 -DCRUN_TEST_TOOLS=OFF
           cmake --build build --config Release --parallel 2
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item build/Release/crun.exe dist/
