@@ -1426,6 +1426,7 @@ std::string jsonRun(const std::string &l, int64_t now)
         } else if (startsWith(x, "tests ") && x.find(", with a result") != std::string::npos) {
             std::string r = x.substr(6);
             total = r.substr(0, r.find(','));
+            total.erase(std::remove(total.begin(), total.end(), ' '), total.end());   // padded by an old macOS crun
         } else if (startsWith(x, "build exit ") || startsWith(x, "ctest exit ") || startsWith(x, "test exit ") ||
                    startsWith(x, "resumed ") || startsWith(x, "PREEMPTED ") || startsWith(x, "DONE STOPPED ") ||
                    startsWith(x, "dequeued ")) {

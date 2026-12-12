@@ -335,7 +335,7 @@ jsonRun() {          # jsonRun LABEL: one run object
         case $line in
         "start "*) start=${line#start }; mode=${start#* }; mode=${mode%% *}; start=${start%% *}; last=$start ;;
         "attempt "*) att=${line#attempt }; att=${att%% *}; last=$att ;;
-        "tests "*", with a result"*) total=${line#tests }; total=${total%%,*} ;;
+        "tests "*", with a result"*) total=${line#tests }; total=${total%%,*}; total=$(printf %s "$total" | tr -d " ") ;;
         "build exit "*|"ctest exit "*|"test exit "*|"resumed "*|"PREEMPTED "*|"DONE STOPPED "*|"dequeued "*) last=${line##* } ;;
         esac
     done < "$f.status"

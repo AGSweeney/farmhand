@@ -4,7 +4,7 @@
 # -s strips symbols only (the version resource and manifest stay). The result is one static exe
 # without DLL dependencies beyond Windows itself.
 cmake_minimum_required(VERSION 3.15)
-project(crun VERSION 0.1.0 LANGUAGES CXX RC)
+project(crun VERSION 0.1.1 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
