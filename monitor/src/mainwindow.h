@@ -15,6 +15,7 @@ class QTextBrowser;
 class QTimer;
 class QToolButton;
 class HostCard;
+class StatusServer;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -54,6 +55,7 @@ private:
     QPushButton *logBtn_;
     QPlainTextEdit *log_;
     QSystemTrayIcon *tray_ = nullptr;
+    StatusServer *http_ = nullptr;
     int selHost_ = -1;
     QString selLabel_;
     bool quitting_ = false, trayHintShown_ = false;

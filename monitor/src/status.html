@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#252526">
+<title>Farm</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #1c1c1e; color: #dcdcdc; -webkit-text-size-adjust: 100%;
+       font: 17px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { position: sticky; top: 0; z-index: 1; background: #252526; border-bottom: 1px solid #3a3a3a;
+         padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+h1 { font-size: 21px; margin: 0; }
+#upd { flex: 1; color: #9a9a9a; font-size: 14px; }
+button { background: #303032; color: #dcdcdc; border: 1px solid #4a4a4a; border-radius: 8px;
+         padding: 8px 12px; font: inherit; font-size: 15px; }
+main { max-width: 900px; margin: 0 auto; padding: 10px; }
+.banner { padding: 10px 12px; font-weight: 600; }
+.banner.red { background: #5a1e1e; }
+.banner.amber { background: #4a3a10; }
+.card { background: #252526; border: 1px solid #3a3a3a; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+.hd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.name { font-size: 22px; font-weight: 700; }
+.st { font-weight: 600; }
+.dim { color: #9a9a9a; font-size: 14px; }
+.err { color: #d08080; font-size: 14px; overflow-wrap: anywhere; }
+.warn { color: #e0a030; overflow-wrap: anywhere; }
+.fail { color: #ef5350; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.lbl { flex: none; width: 4.6em; color: #9a9a9a; font-size: 14px; }
+.bar { position: relative; flex: 1; min-width: 0; height: 26px; background: #1c1c1e;
+       border: 1px solid #3a3a3a; border-radius: 6px; overflow: hidden; }
+.bar > i { position: absolute; left: 0; top: 0; bottom: 0; background: #34609f; }
+.bar > span { position: relative; display: block; padding: 0 6px; text-align: center; font-size: 14px;
+              line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run, .item { border-top: 1px solid #333; margin-top: 8px; padding-top: 8px; }
+.rh { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; }
+.rl { font-weight: 600; overflow-wrap: anywhere; }
+h2 { font-size: 16px; color: #bdbdbd; margin: 14px 0 0; }
+.foot { text-align: center; padding: 6px 0 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Farm</h1>
+  <span id="upd">loading...</span>
+  <button id="all" type="button">Show all runs</button>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main id="main"><p class="dim">Loading...</p></main>
+<script>
+'use strict';
+// Everything from the server is untrusted text: it only ever goes into textContent.
+const POLL_MS = 15000;
+const DOT = '● ';
+const tok = new URLSearchParams(location.search).get('t');
+const url = 'status.json' + (tok ? '?t=' + encodeURIComponent(tok) : '');
+let showAll = false;
+try { showAll = localStorage.getItem('farmShowAll') === '1'; } catch (e) {}
+let data = null, okAt = null, err = null, timer = 0;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
+}
+function col(c) { return /^#[0-9a-fA-F]{6}$/.test(c || '') ? c : '#9e9e9e'; }
+function isNum(v) { return typeof v === 'number' && isFinite(v); }
+function fix(v, n) { return isNum(v) ? v.toFixed(n) : 'n/a'; }
+function dur(s) {
+  if (!isNum(s) || s < 0) return '';
+  s = Math.floor(s);
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.floor(s / 60) + 'm';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm';
+  return Math.floor(s / 86400) + 'd ' + Math.floor(s % 86400 / 3600) + 'h';
+}
+function arr(v) { return Array.isArray(v) ? v : []; }
+function bar(label, frac, text, fill) {
+  const r = el('div', 'row');
+  if (label) r.append(el('span', 'lbl', label));
+  const b = el('div', 'bar'), f = el('i');
+  f.style.width = (Math.max(0, Math.min(1, isNum(frac) ? frac : 0)) * 100) + '%';
+  if (fill) { f.style.background = fill; f.style.opacity = '0.55'; }
+  b.append(f, el('span', null, text));
+  r.append(b);
+  return r;
+}
+function line(label, text, color) {
+  const r = el('div', 'row');
+  r.append(el('span', 'lbl', label));
+  const v = el('span', null, text);
+  if (color) v.style.color = color;
+  r.append(v);
+  return r;
+}
+function jobColor(s) {
+  s = String(s || '').toLowerCase();
+  if (s.includes('fail') || s.includes('error')) return '#ef5350';
+  if (s.includes('run') || s.includes('busy')) return '#4a9eff';
+  if (s.includes('pass') || s.includes('done') || s.includes('ok')) return '#4caf50';
+  return '';
+}
+
+function runBlock(r) {
+  const b = el('div', 'run');
+  const h = el('div', 'rh');
+  h.append(el('span', 'rl', r.label));
+  const st = el('span', 'st', r.state);
+  st.style.color = col(r.color);
+  h.append(st);
+  b.append(h);
+  const total = isNum(r.total) ? r.total : -1, done = isNum(r.done) ? r.done : 0;
+  b.append(bar(null, total > 0 ? done / total : 0, total > 0 ? done + ' / ' + total : (done ? String(done) : '-'), col(r.color)));
+  if (r.failed_count > 0)
+    b.append(el('div', 'fail', r.failed_count + ' failed: ' + arr(r.failed).join(', ')));
+  const t = [];
+  if (isNum(r.elapsed_s)) t.push('elapsed ' + dur(r.elapsed_s));
+  if (r.state === 'RUNNING') t.push('left ' + (isNum(r.eta_s) ? '~' + dur(r.eta_s) : '?'));
+  if (r.state === 'QUEUED' && r.after) t.push('after ' + r.after);
+  if (r.queue_pid) t.push('queued by pid ' + r.queue_pid);
+  if (r.passed > 0) t.push(r.passed + ' passed');
+  if (t.length) b.append(el('div', 'dim', t.join(' · ')));
+  const src = r.commit ? 'commit ' + String(r.commit).slice(0, 12) : r.src;
+  const extra = [src, r.args].filter(Boolean).join('   ');
+  if (extra) b.append(el('div', 'dim mono', extra));
+  if (r.state === 'RUNNING' && r.last_test) b.append(el('div', 'dim mono', 'last: ' + String(r.last_test).replace(/\s*\.{3,}\s*/g, ' ... ')));
+  return b;
+}
+
+function hostCard(h, d) {
+  const c = el('div', 'card');
+  const hd = el('div', 'hd');
+  hd.append(el('span', 'name', h.name));
+  let st;
+  if (h.ok) { st = el('span', 'st', DOT + 'reachable'); st.style.color = '#4caf50'; }
+  else if (h.last_try && !h.busy) {
+    st = el('span', 'st', DOT + (h.optional ? 'not answering (optional)' : 'UNREACHABLE'));
+    st.style.color = h.optional ? '#9e9e9e' : '#ef5350';
+  } else { st = el('span', 'st', DOT + 'polling...'); st.style.color = '#9e9e9e'; }
+  hd.append(st);
+  hd.append(el('span', 'dim', isNum(h.age_s) ? 'data ' + (dur(h.age_s) || '0s') + ' old' : 'no data yet'));
+  c.append(hd);
+  if (!h.ok && h.error) c.append(el('div', 'err', h.error));
+  const meta = [];
+  if (h.hostname) meta.push(h.hostname);
+  if (isNum(h.uptime_s)) meta.push('up ' + dur(h.uptime_s));
+  if (meta.length) c.append(el('div', 'dim', meta.join(' · ')));
+  const b = h.bench;
+  if (b && isNum(b.single)) {
+    let s = 'bench: 1-core ' + fix(b.single, 0) + ', all-core ' + fix(b.multi, 0);
+    if (isNum(b.compiles_per_min)) s += ', ' + fix(b.compiles_per_min, 0) + ' compiles/min';
+    if (b.time) s += ' (' + String(b.time).slice(0, 10) + ')';
+    c.append(el('div', 'dim', s));
+  }
+  const ld = arr(h.load);
+  if (isNum(h.threads) && isNum(ld[0]))
+    c.append(bar('Load', ld[0] / h.threads, fix(ld[0], 2) + ' / ' + h.threads + ' threads (5m ' + fix(ld[1], 1) + ', 15m ' + fix(ld[2], 1) + ')'));
+  if (isNum(h.mem_total_kb)) {
+    const tot = h.mem_total_kb / 1048576;
+    if (isNum(h.mem_avail_kb)) {
+      const used = (h.mem_total_kb - h.mem_avail_kb) / 1048576;
+      c.append(bar('Memory', used / tot, used.toFixed(1) + ' / ' + tot.toFixed(1) + ' GB used'));
+    } else c.append(line('Memory', tot.toFixed(1) + ' GB'));
+  }
+  if (isNum(h.temp_c))
+    c.append(line('CPU temp', h.temp_c.toFixed(1) + ' °C', h.temp_c >= 85 ? '#ef5350' : h.temp_c >= 70 ? '#e0a030' : ''));
+  for (const q of arr(h.queued)) {
+    let s = 'Queue script: ' + (q.cmd || '');
+    if (arr(q.waits_for).length) s += ' · waits for ' + arr(q.waits_for).join(', ');
+    if (arr(q.starts).length) s += ' · then starts ' + arr(q.starts).join(', ');
+    c.append(el('div', 'warn', s));
+  }
+  if (arr(h.untracked).length) c.append(el('div', 'warn', 'Busy outside any run: ' + arr(h.untracked).join(', ')));
+  let shown = 0, hidden = 0;
+  const limit = (isNum(d.recent_hours) ? d.recent_hours : 24) * 3600;
+  for (const r of arr(h.runs)) {
+    if (!showAll && isNum(r.ended_ago_s) && r.ended_ago_s > limit) { ++hidden; continue; }
+    c.append(runBlock(r));
+    ++shown;
+  }
+  const notes = [];
+  if (h.kind === 'basic') notes.push('load and uptime only (no crun on this host)');
+  else if (shown === 0 && h.ever_ok) notes.push('no runs');
+  if (hidden) notes.push(hidden + ' older finished run' + (hidden > 1 ? 's' : '') + ' hidden (Show all runs)');
+  if (notes.length) c.append(el('div', 'dim', notes.join('; ')));
+  return c;
+}
+
+function pcCard(p) {
+  const r = p.resources;
+  if (!r && !p.show_jobs && !p.show_worktrees) return null;
+  const c = el('div', 'card');
+  const hd = el('div', 'hd');
+  hd.append(el('span', 'name', 'PC'));
+  if (r && isNum(r.sample_age_s) && r.sample_age_s > 30) hd.append(el('span', 'warn', 'sample ' + dur(r.sample_age_s) + ' old'));
+  c.append(hd);
+  if (r) {
+    if (isNum(r.cpu_percent))
+      c.append(bar('CPU', r.cpu_percent / 100, fix(r.cpu_percent, 0) + ' % of ' + r.threads + ' threads (about ' +
+                   (r.cpu_percent * r.threads / 100).toFixed(1) + ' busy)'));
+    if (isNum(r.clock_mhz)) {
+      const min = isNum(r.min_clock_ghz) ? r.min_clock_ghz : 0;
+      c.append(line('Clock', (r.clock_mhz / 1000).toFixed(2) + ' GHz' + (isNum(r.base_mhz) ? ' (base ' + (r.base_mhz / 1000).toFixed(2) + ')' : ''),
+                    min > 0 ? (r.clock_mhz < min * 1000 ? '#ff5a5a' : '#5ad15a') : ''));
+    }
+    if (isNum(r.mem_total_gb) && isNum(r.mem_avail_gb))
+      c.append(bar('Memory', (r.mem_total_gb - r.mem_avail_gb) / r.mem_total_gb,
+                   r.mem_avail_gb.toFixed(1) + ' of ' + r.mem_total_gb.toFixed(1) + ' GB free'));
+    if (isNum(r.temp_c)) c.append(line('Temp', r.temp_c.toFixed(0) + ' °C (ACPI zone)'));
+    if (isNum(r.uptime_s)) c.append(line('Uptime', dur(r.uptime_s)));
+  }
+  if (p.error) c.append(el('div', 'err', p.error));
+  if (p.show_jobs) {
+    c.append(el('h2', null, 'Jobs'));
+    if (p.jobs_note) c.append(el('div', 'dim mono', p.jobs_note));
+    for (const j of arr(p.jobs)) {
+      const it = el('div', 'item'), h = el('div', 'rh');
+      h.append(el('span', 'rl', j.job));
+      const s = el('span', 'st', j.state);
+      const jc = jobColor(j.state);
+      if (jc) s.style.color = jc;
+      h.append(s);
+      it.append(h);
+      if (j.detail) it.append(el('div', null, j.detail));
+      if (j.updated) it.append(el('div', 'dim', j.updated));
+      c.append(it);
+    }
+    if (!arr(p.jobs).length) c.append(el('div', 'dim', 'no jobs'));
+  }
+  if (p.show_worktrees) {
+    c.append(el('h2', null, 'Worktrees'));
+    for (const w of arr(p.worktrees)) {
+      const it = el('div', 'item');
+      it.append(el('div', 'mono', w.path));
+      const ch = w.changed === -2 ? 'missing' : isNum(w.changed) && w.changed >= 0 ? w.changed + ' changed' : 'changed ?';
+      const m = el('div', 'dim', [w.branch, w.head].filter(Boolean).join(' · ') + ' · ');
+      const cs = el('span', null, ch);
+      if (w.changed > 0) cs.style.color = '#e0a030';
+      m.append(cs);
+      it.append(m);
+      c.append(it);
+    }
+    if (!arr(p.worktrees).length) c.append(el('div', 'dim', 'no worktrees yet'));
+  }
+  return c;
+}
+
+function render() {
+  const ban = document.getElementById('banner');
+  document.getElementById('all').textContent = showAll ? 'Recent runs only' : 'Show all runs';
+  let msg = '', cls = '';
+  if (err) {
+    msg = 'Cannot reach the monitor (' + err + ').' + (okAt ? ' Showing data from ' + okAt.toLocaleTimeString() + '.' : '');
+    cls = 'red';
+  } else if (data && arr(data.hosts).length) {
+    const age = data.newest_data_age_s, stale = Math.max(3 * (data.interval_s || 60), 180);
+    if (!isNum(age)) { msg = 'No host has answered yet.'; cls = 'amber'; }
+    else if (age > stale) { msg = 'Farm data is ' + dur(age) + ' old: no host has answered since.'; cls = 'amber'; }
+  }
+  ban.textContent = msg;
+  ban.className = 'banner ' + cls;
+  ban.hidden = !msg;
+  document.getElementById('upd').textContent = okAt
+    ? 'updated ' + okAt.toLocaleTimeString() + (data && data.polling ? ' · polling...' : '') : (err ? '' : 'loading...');
+  if (!data) return;
+  const out = [];
+  let running = 0, down = 0;
+  for (const h of arr(data.hosts)) {
+    out.push(hostCard(h, data));
+    if (!h.ok && !h.optional && h.last_try && !h.busy) ++down;
+    for (const r of arr(h.runs)) if (r.state === 'RUNNING') ++running;
+  }
+  if (data.pc) { const p = pcCard(data.pc); if (p) out.push(p); }
+  out.push(el('div', 'dim foot', 'Farm Monitor, read-only. Generated ' + (data.generated || '') + ', polls every ' + data.interval_s + ' s.'));
+  document.getElementById('main').replaceChildren(...out);
+  document.title = (down ? '! ' : '') + 'Farm' + (running ? ' (' + running + ' running)' : '');
+}
+
+async function poll() {
+  clearTimeout(timer);
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const to = setTimeout(() => { if (ctl) ctl.abort(); }, 10000);
+  try {
+    const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    data = await res.json();
+    okAt = new Date();
+    err = null;
+  } catch (e) {
+    err = e && e.name === 'AbortError' ? 'timed out' : String((e && e.message) || e);
+  }
+  clearTimeout(to);
+  render();
+  timer = setTimeout(poll, POLL_MS);
+}
+
+document.getElementById('all').addEventListener('click', () => {
+  showAll = !showAll;
+  try { localStorage.setItem('farmShowAll', showAll ? '1' : '0'); } catch (e) {}
+  render();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+poll();
+</script>
+</body>
+</html>

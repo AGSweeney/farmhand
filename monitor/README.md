@@ -4,7 +4,8 @@ A small Qt 6 desktop app that shows the farm: one card per host (reachable or no
 CPU temperature) with its `crun` runs (state, progress, failed tests, elapsed and estimated time
 left, commit), a details pane with the status and log tail of a run, and an optional PC section
 (worktrees of your repositories and a job table). A tray icon shows the overall state and pops up
-a notification when a run finishes, dies or gets a new failed test.
+a notification when a run finishes, dies or gets a new failed test. Optionally it serves a
+read-only status page for a phone on the same network (see [The phone status page](#the-phone-status-page)).
 
 The monitor only reads. It never starts, stops or resumes a run.
 
@@ -22,7 +23,7 @@ for testing from a console (on Windows, from Git Bash or cmd).
 
 ## Build
 
-Qt 6 (Widgets), CMake 3.21+, a C++17 compiler. `build/` and `dist/` are not tracked.
+Qt 6 (Widgets and Network), CMake 3.21+, a C++17 compiler. `build/` and `dist/` are not tracked.
 
 **Windows (Qt online installer, MinGW kit)**, in Git Bash; adjust the Qt version and paths:
 
@@ -79,6 +80,9 @@ Written with example entries next to the program on the first start; edit it and
     "pc_min_clock_ghz": 0,
     "pc_repos": ["C:/src/myproject"],
     "pc_status_file": "C:/src/farm-status/pc-status.json",
+    "http_port": 8787,
+    "http_bind": "0.0.0.0",
+    "http_token": "",
     "hosts": [
         { "name": "host1", "ssh": ["builder@192.0.2.10"], "command": "~/farm/bin/crun json", "kind": "crun" },
         { "name": "host2", "ssh": ["host2", "-p", "2222"], "command": "su builder -s /bin/sh -c '~/farm/bin/crun json'" },
@@ -96,6 +100,9 @@ Written with example entries next to the program on the first start; edit it and
 | `pc_min_clock_ghz` | Optional. If above 0, the PC's effective clock shows red below it (for a rule such as "keep the turbo clock above 3.5 GHz while the farm uses this PC") |
 | `pc_repos` | Git repositories whose worktrees (branch, HEAD, changed files) the PC section lists; empty = none |
 | `pc_status_file` | Optional job table (below); empty = none. The PC section is hidden if both are empty |
+| `http_port` | Port of the phone status page (below); 0 (the default) = off. For example 8787 |
+| `http_bind` | Address the page listens on: `0.0.0.0` (default, every network adapter, so a phone on the LAN can reach it) or `127.0.0.1` (this PC only), or one adapter's address |
+| `http_token` | Optional. If set, the page and `/status.json` answer 403 unless the URL has `?t=TOKEN`; a cookie then remembers the token on that phone for a year |
 | `hosts[].name` | Card title |
 | `hosts[].ssh` | ssh arguments before the remote command: an alias from `~/.ssh/config` or `user@address`, plus options |
 | `hosts[].command` | Remote command that prints `crun json` (kind `crun`; default `~/farm/bin/crun json`) |
@@ -145,3 +152,33 @@ See `pc-status.example.json`.
 - **Tray icon**: red if a non-optional host does not answer, amber if a running run has failed
   tests, blue while runs are running, green when idle. The first poll after a start only records
   the state, so restarting the monitor does not repeat old notifications.
+
+## The phone status page
+
+With `"http_port": 8787` in `hosts.json` (and a restart) the monitor also answers HTTP on that port, so
+you can watch the farm from a phone on the same network. The status bar shows the address to type,
+for example **Phone: http://192.168.1.20:8787/** (the tooltip lists every address of the PC; `--once`
+prints them too). It keeps working while the window is hidden in the tray.
+
+- `GET /` is one self-contained page (dark, sized for a phone): a card per host with its state, age of
+  the data, load, memory, temperature, bench scores, work outside any run and its runs (state colour,
+  progress, failed tests, elapsed, time left), then the PC card (CPU, clock, memory, temperature,
+  uptime), the job table and the worktrees. It fetches `/status.json` every 15 s and redraws in place,
+  shows when it last updated, and warns in red if the monitor cannot be reached and in amber if no host
+  has answered for a while. Older finished runs are hidden as in the window (`recent_hours`); **Show
+  all runs** on the page shows them (the choice is kept on the phone).
+- `GET /status.json` is the same state as JSON: `hosts` (each with the parsed `crun json` fields,
+  `runs`, `untracked`, `bench`, `ok`, `error`, `age_s`), `pc` (`resources`, `jobs`, `worktrees`),
+  `generated`, `interval_s`, `recent_hours`. Handy for scripts: `curl -s http://PC:8787/status.json`.
+
+The page is read-only: there is no way to start, stop or purge anything over HTTP, and anything else
+than `GET`/`HEAD` of those two paths is refused (404 / 405). Requests are limited to 8 KB of headers,
+16 open connections and 10 s each; request bodies are ignored. Labels, paths and job texts are shown
+as text, never as HTML. There is no HTTPS: use it on a network you trust, and set `http_token` if
+others share that network.
+
+**Windows firewall.** With `http_bind` `0.0.0.0` Windows asks, on the first start, whether to allow
+FarmMonitor on the network. Allow it on **Private networks** only (not Public). If you dismissed the
+prompt, allow `FarmMonitor.exe` under *Windows Security > Firewall & network protection > Allow an app
+through firewall* (Private only). The page always works from the PC itself at
+`http://127.0.0.1:8787/`. On Linux or macOS open the port in your firewall if you use one.

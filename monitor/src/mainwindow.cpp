@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "httpserver.h"
 #include "pcstats.h"
 
 #include <QAction>
@@ -363,12 +364,14 @@ MainWindow::MainWindow(Farm *farm, const QString &configWarning, QWidget *parent
     auto *pcRes = new QLabel("sampling...");
     pcRes->setTextFormat(Qt::RichText);
     pv->addWidget(pcRes);
+    http_ = new StatusServer(farm_, this);   // the phone page (http_port in hosts.json); fed below
     auto *sampler = new PcSampler;
     auto *pcTimer = new QTimer(this);
     connect(this, &QObject::destroyed, [sampler] { delete sampler; });
     const double minGHz = farm_->config().pcMinClockGHz;
-    connect(pcTimer, &QTimer::timeout, this, [sampler, pcRes, minGHz] {
+    connect(pcTimer, &QTimer::timeout, this, [this, sampler, pcRes, minGHz] {
         const PcStats s = sampler->sample();
+        http_->setPcStats(s);
         if (!s.ok) { pcRes->setText("resources: not available on this system"); return; }
         auto num = [](double v, int prec) { return v < 0 ? QString("n/a") : QString::number(v, 'f', prec); };
         const qint64 d = s.uptimeS / 86400, h = s.uptimeS % 86400 / 3600, mi = s.uptimeS % 3600 / 60;
@@ -541,6 +544,25 @@ MainWindow::MainWindow(Farm *farm, const QString &configWarning, QWidget *parent
     }
 
     statusBar()->showMessage("Starting...", 3000);
+    // the phone status page: a permanent status bar entry with the address to type on the phone
+    if (farm_->config().httpPort > 0) {
+        auto *web = new QLabel;
+        web->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        QString err;
+        if (http_->start(&err)) {
+            const QStringList urls = http_->urls();
+            web->setText("Phone: " + urls.value(0));
+            web->setToolTip("Status page (read-only), open on a phone on the same network:\n" + urls.join("\n"));
+            QTimer::singleShot(0, this, [this, urls] {
+                statusBar()->showMessage("Status page at " + urls.join("  "), 20000);
+            });
+        } else {
+            web->setText("<span style='color:#ef5350'>status page off</span>");
+            web->setToolTip(err);
+            QTimer::singleShot(0, this, [this, err] { statusBar()->showMessage("Status page: " + err, 30000); });
+        }
+        statusBar()->addPermanentWidget(web);
+    }
     for (int i = 0; i < cards_.size(); ++i) onHostUpdated(i);
     QTimer::singleShot(0, this, &MainWindow::refresh);
     tickTimer_->start();

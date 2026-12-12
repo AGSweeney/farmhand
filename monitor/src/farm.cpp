@@ -35,6 +35,9 @@ QJsonObject AppConfig::defaults()
     o["pc_min_clock_ghz"] = 0;
     o["pc_repos"] = QJsonArray();
     o["pc_status_file"] = "";
+    o["http_port"] = 0;          // e.g. 8787 to serve the phone status page
+    o["http_bind"] = "0.0.0.0";  // "127.0.0.1": this PC only
+    o["http_token"] = "";
     o["hosts"] = QJsonArray{   // examples: edit them
         host("host1", "builder@192.0.2.10", "~/farm/bin/crun json", "crun", false),
         host("host2", "host2", "su builder -s /bin/sh -c '~/farm/bin/crun json'", "crun", false),
@@ -74,6 +77,9 @@ AppConfig AppConfig::load(const QString &path, QString *warning)
         c.pcRepos << o["pc_repos"].toString();
     }
     c.pcStatusFile = o["pc_status_file"].toString();
+    c.httpPort = o["http_port"].toInt(0);
+    c.httpBind = o["http_bind"].toString("0.0.0.0").trimmed();
+    c.httpToken = o["http_token"].toString();
     for (const QJsonValue &v : o["hosts"].toArray()) {
         QJsonObject h = v.toObject();
         HostConfig hc;
@@ -337,6 +343,7 @@ void Farm::pollAll()
 {
     for (int i = 0; i < hosts_.size(); ++i) pollHost(i);
     pollPc();
+    if (pending_ == 0) emit pollFinished();   // nothing to wait for (no hosts, no repositories)
 }
 
 void Farm::oneDone()

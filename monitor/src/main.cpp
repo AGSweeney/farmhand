@@ -15,6 +15,7 @@
 #include <cstdio>
 
 #include "farm.h"
+#include "httpserver.h"
 #include "mainwindow.h"
 
 #ifdef Q_OS_WIN
@@ -126,6 +127,7 @@ int main(int argc, char **argv)
         QString warning;
         AppConfig cfg = AppConfig::load(configPath, &warning);
         if (!warning.isEmpty()) out("warning: " + warning);
+        out("== status page (http): " + StatusServer::describe(cfg));
         Farm farm(cfg);
         int rc = 0;
         QObject::connect(&farm, &Farm::pollFinished, &app, [&] {

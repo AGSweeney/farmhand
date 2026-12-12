@@ -30,6 +30,9 @@ struct AppConfig {
     double pcMinClockGHz = 0;   // > 0: the PC clock shows red below this (e.g. a turbo floor you want kept)
     QStringList pcRepos;  // git repositories whose worktrees the PC section lists
     QString pcStatusFile;
+    int httpPort = 0;     // > 0: serve the phone status page on this port (see httpserver.h)
+    QString httpBind = "0.0.0.0";
+    QString httpToken;    // non-empty: the page needs ?t=TOKEN (or the cookie it sets)
     QVector<HostConfig> hosts;
 
     static QJsonObject defaults();

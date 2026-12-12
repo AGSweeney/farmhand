@@ -30,7 +30,8 @@ a few shell helpers on the PC that talk to it over ssh, and a read-only Qt monit
   build on every toolchain you own, and catches warnings-as-errors, undefined behaviour and
   `long double` assumptions before your users do.
 - **Watch it.** `crun json` is one JSON snapshot per host (load, threads, memory, temperature, runs
-  with progress and failures). The monitor shows all hosts in one window with tray notifications.
+  with progress and failures). The monitor shows all hosts in one window with tray notifications,
+  and can serve a read-only status page for your phone on the local network (`http_port`).
 
 ## Layout
 
