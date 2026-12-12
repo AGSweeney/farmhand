@@ -1,0 +1,36 @@
+# crun.conf for crun.exe - next to crun.exe on a Windows host (optional; these are the defaults
+# unless noted). Same keys as host/crun.conf.example, in the same sh assignment syntax:
+# KEY=value, 'single quoted' (literal) or "double quoted" ($VAR, ${VAR} and %VAR% expanded).
+# "export KEY=..." (or a KEY already in the environment, such as PATH) also sets the environment of
+# the build and test commands.
+
+RUNS=$HOME/farm/runs        # $HOME is %USERPROFILE%. Run records: LABEL.status, .log, .build.log, .meta, .pid ...
+WORK=$HOME/farm/work        # crun submit unpacks sources to WORK/LABEL/src, builds in WORK/LABEL/build
+
+# Toolchains on the PATH of the runs (a run started at boot or through WMI does not see the PATH of
+# your ssh session, only the user's and the system's PATH), e.g. CMake, Ninja and MinGW:
+#export PATH="C:/Program Files/CMake/bin;C:/tools/ninja;C:/mingw64/bin;$PATH"
+#export CMAKE_GENERATOR=Ninja
+
+# Default build (when BUILD_CMD is empty): CMake configure + build (Release, --config Release for
+# Visual Studio generators). Extra configure flags for this host:
+CMAKE_ARGS=
+# Extra ctest arguments (the default suits single- and multi-config generators):
+#CTEST_ARGS=-C Release
+
+# The shell of BUILD_CMD / TEST_CMD: cmd (cmd.exe /d /s /c), powershell, pwsh, bash (Git for
+# Windows), or a full path to one of them.
+#SHELL=cmd
+
+# Commands run in BUILD and see %SRC% %BUILD% %JOBS% %LABEL%, the test args as %CRUN_ARGS%
+# (PowerShell: also $CrunArgs; bash: "$@"). Empty TEST_CMD = ctest with per-test checkpoints.
+# WIN_BUILD_CMD / WIN_TEST_CMD win over BUILD_CMD / TEST_CMD (handy in a project .crun.conf shared
+# with Linux hosts: there BUILD_CMD / TEST_CMD are sh commands, which crun.exe runs in bash).
+# MSVC: load the environment with vcvars first:
+#BUILD_CMD='call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake -S "%SRC%" -B "%BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build "%BUILD%" --parallel %JOBS%'
+#TEST_CMD='cd /d "%SRC%" && python -m pytest -q %CRUN_ARGS%'
+
+# How often a queued run (crun queue) checks whether the run it waits for is done, in seconds.
+#QUEUE_POLL_S=30
+# tar for crun submit and crun pack (Windows 10 1803+ has bsdtar here):
+#TAR=C:/Windows/System32/tar.exe

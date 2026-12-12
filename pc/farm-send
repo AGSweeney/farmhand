@@ -26,4 +26,4 @@ if [ -z "$J" ]; then
     [ -n "$J" ] || J=2
 fi
 echo "sending $(git -C "$REPO" log -1 --format='%h %s' "$COMMIT") to $HOST as '$LABEL' (jobs $J, nice $N)"
-git -C "$REPO" archive --format=tar "$COMMIT" | remote "$HOST" "submit $(qargs "$LABEL" "$COMMIT" "$J" "$N" "$@")"
+git -C "$REPO" archive --format=tar "$COMMIT" | remote "$HOST" submit "$LABEL" "$COMMIT" "$J" "$N" "$@"

@@ -1,13 +1,13 @@
 # farmhand
 
-Turn spare Linux and macOS machines into a small build-and-test farm that a coding agent (Claude
+Turn spare Linux, macOS and Windows machines into a small build-and-test farm that a coding agent (Claude
 Code, or any other) can drive from your PC, and that you can watch with a small desktop monitor.
 
-No server, no daemon, no database: a POSIX shell script on each host (`crun`), a few shell helpers
-on the PC that talk to it over ssh, and a read-only Qt monitor.
+No server, no daemon, no database: a POSIX shell script on each host (`crun`; `crun.exe` on Windows),
+a few shell helpers on the PC that talk to it over ssh, and a read-only Qt monitor.
 
 ```
- PC (Windows Git Bash, Linux, macOS)                    hosts (Linux, macOS)
+ PC (Windows Git Bash, Linux, macOS)                    hosts (Linux, macOS, Windows)
  pc/farm-send  --- git archive of a commit, ssh --->    crun submit  -> build + tests in background
  pc/farm-status / farm-crun / farm-fetch  -- ssh -->    crun list / status / wait / stop / pack
  monitor/FarmMonitor (polls) --------------- ssh -->    crun json
@@ -39,10 +39,12 @@ on the PC that talk to it over ssh, and a read-only Qt monitor.
 | `host/crun` | The runner (POSIX sh: busybox ash, dash, bash, macOS sh). `crun` without arguments prints its usage |
 | `host/crun.conf.example` | Per-host settings: runs dir, build and test commands, extra CMake flags |
 | `host/crun-resume.service`, `host/com.farmhand.crun-resume.plist`, `host/crun.start` | Boot hooks (systemd, launchd, OpenRC) that resume unfinished runs |
+| `host/win/` | `crun.exe`, the Windows runner (C++17, Win32): source, CMake build, `crun.conf.example` |
 | `host/sweep.sh`, `host/sweep_report.sh` | Resumable seed sweeps (`xargs -P`, one result file per seed) and their summary |
 | `pc/farm-send`, `farm-status`, `farm-crun`, `farm-fetch` | PC helpers (Git Bash on Windows, Linux, macOS); hosts in `pc/farm-hosts.conf` |
 | `monitor/` | FarmMonitor, the Qt 6 desktop monitor ([monitor/README.md](monitor/README.md)) |
 | `test/selftest.sh` | Local self-test of crun, sweep and the PC helpers (no remote host needed) |
+| `test/selftest-win.ps1` | Local self-test of `crun.exe` and of the PC helpers against a Windows host (no ssh server needed) |
 | `AGENTS.md`, `CLAUDE.md` | Setup and operating instructions for a coding agent |
 
 ## Quick start
@@ -79,11 +81,48 @@ With ctest, resume reruns only the tests without a result. Any other `TEST_CMD` 
 resume runs the whole command again (unless the command itself skips finished work, like
 `sweep.sh`).
 
+Rank the hosts: `crun bench` (on an idle host) scores one core, all threads and C compiles per
+minute (higher is faster; the same workload on every OS), saved with the runs and shown by
+`crun json` and the monitor.
+
 Queue a run behind another: `crun queue AFTER LABEL SRC BUILD JOBS NICE [args]` shows as QUEUED and
 starts when AFTER is done.
 
 To hand the farm to a coding agent, point it at [AGENTS.md](AGENTS.md) (Claude Code reads
 [CLAUDE.md](CLAUDE.md) by itself when started in this repository).
+
+## Windows hosts
+
+A Windows 10/11 machine can be a host: the Windows OpenSSH server plus `crun.exe`, a native port
+of `crun` (same subcommands, output and run files, so the PC helpers, `crun json` and the monitor
+work unchanged). Download `crun.exe` from this repository's GitHub releases (check it against
+`SHA256SUMS`) or build it (`host/win/CMakeLists.txt`: MinGW or MSVC, one static exe). Setup: [AGENTS.md](AGENTS.md) 1.9.
+
+- `farm-hosts.conf`: give the full path, ending in `.exe`, e.g. `C:/farm/bin/crun.exe`; that marks a
+  Windows host and the helpers quote arguments for cmd.exe/PowerShell (arguments with `" % $` or a
+  backquote are refused). Monitor `hosts.json`: `"command": "C:/farm/bin/crun.exe json"` (a `.exe`
+  command, or `"os": "windows"`, makes log tail and Purge use `crun.exe tail` / `crun.exe archive`).
+- Commands run with `cmd.exe /d /s /c` in BUILD and see `%SRC% %BUILD% %JOBS% %LABEL% %CRUN_ARGS%`;
+  `SHELL=powershell|pwsh|bash` in `crun.conf` changes that. A project's `.crun.conf` may carry
+  `WIN_BUILD_CMD` / `WIN_TEST_CMD`; its plain `BUILD_CMD` / `TEST_CMD` are sh commands and run in
+  Git Bash. The default build is CMake (Release, also for Visual Studio generators; ctest `-C Release`).
+- Runs survive the end of the ssh session (the server kills its session's job object): the run
+  process is started outside it (`CREATE_BREAKAWAY_FROM_JOB`, else through WMI
+  `Win32_Process.Create`). Each run keeps its build and test processes in its own job object, so
+  `stop`, preemption and a killed run take the whole process tree with them.
+- NICE 0 runs at normal priority; NICE 1-9 below normal, 10 and more idle (a job limit, inherited by
+  every process of the run).
+- `crun.pid` holds `pid boot_id creation_time`: the boot id is Windows' boot counter, and the
+  creation time guards against reused process ids.
+- `crun json`: Windows has no load average. `load` is CPU utility (`% Processor Utility`, sampled 1 s)
+  times the thread count, i.e. busy threads; the 5- and 15-minute values average these samples over
+  the json calls. `temp_c` is the hottest ACPI thermal zone, or null.
+- Boot resume: `crun install` registers a Task Scheduler task that runs `crun boot` at startup as you,
+  whether logged on or not (needs an elevated prompt; `crun install --logon` runs it at your logon
+  without admin; `--dry-run` only prints the task).
+- Antivirus: an unsigned, new executable that starts detached processes can be flagged by antivirus
+  software. The fix is code signing (for whoever distributes the exe) or, with the machine owner's
+  approval, an exclusion for the farm folder. Scanning also slows builds noticeably.
 
 ## Self-test
 
@@ -91,7 +130,14 @@ To hand the farm to a coding agent, point it at [AGENTS.md](AGENTS.md) (Claude C
 sh test/selftest.sh          # needs cmake/ctest and ninja or make for the ctest part
 ```
 
-Runs `sh -n` on every script with each shell it finds, then a local smoke test of crun (test
+On Windows, also (builds `crun.exe` first: see `host/win/CMakeLists.txt`; cmake, ctest and ninja on
+the PATH or in `-ToolDirs`):
+
+```
+powershell -ExecutionPolicy Bypass -File test\selftest-win.ps1 -ToolDirs "C:\path\to\cmake\bin;C:\path\to\ninja"
+```
+
+`selftest.sh` runs `sh -n` on every script with each shell it finds, then a local smoke test of crun (test
 command, build failure, ctest with a failed test, kill-and-resume checkpoints, queue, foreground
 refusal and preemption, JSON), sweep.sh and the PC helpers through a fake ssh.
 

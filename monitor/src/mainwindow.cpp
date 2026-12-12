@@ -179,6 +179,11 @@ public:
         QStringList meta;
         if (!s.hostname.isEmpty()) meta << s.hostname;
         if (s.uptimeS >= 0) meta << "up " + fmtDuration(s.uptimeS);
+        if (s.benchSingle > 0) {   // crun bench: higher is faster
+            QString b = QString("bench: 1-core %1, all-core %2").arg(s.benchSingle, 0, 'f', 0).arg(s.benchMulti, 0, 'f', 0);
+            if (s.benchCpm > 0) b += QString(", %1 compiles/min").arg(s.benchCpm, 0, 'f', 0);
+            meta << b + " (" + s.benchTime.left(10) + ")";
+        }
         meta_->setText(meta.join("  |  "));
 
         if (s.threads > 0 && s.load[0] >= 0) {

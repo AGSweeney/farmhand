@@ -11,6 +11,8 @@ read it before setting up or operating the farm. The essentials:
   Report results with the commit id.
 - **Use the tools**, not ad-hoc ssh: `pc/farm-send`, `pc/farm-status [-j]`, `pc/farm-crun HOST
   status|wait|stop|resume|queue ...`, `pc/farm-fetch`.
+- **Rank hosts with `crun bench`** (once per idle host at setup, never while it runs work); choose
+  by those scores: 1-core for short checks, all-core / compiles per minute for builds and suites.
 - **One foreground run (NICE 0) per host.** Everything not waited for is background (`-n 10`).
   Keep idle hosts busy with background work if the user has any.
 - **Waiting:** `pc/farm-crun HOST wait LABEL` returns within 9 minutes; loop on it, or run it in
@@ -20,4 +22,6 @@ read it before setting up or operating the farm. The essentials:
 - **Keep the user informed:** what runs where, the expected finish time, results as they come in.
   If the monitor's `pc_status_file` is set, keep it current (write a temp file, then rename).
 - **Updating crun on a host with live runs:** copy to `crun.new`, then `mv` over `crun`.
-- **Before committing changes to this repository:** `sh test/selftest.sh` must print ALL PASSED.
+- **Windows hosts** (`crun.exe`): AGENTS.md 1.9. In `farm-hosts.conf` the crun path ends in `.exe`.
+- **Before committing changes to this repository:** `sh test/selftest.sh` must print ALL PASSED;
+  after changes to `host/win/` or `pc/`, on Windows also `test/selftest-win.ps1`.

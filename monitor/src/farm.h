@@ -16,6 +16,8 @@ struct HostConfig {
     QStringList ssh;      // ssh arguments before the remote command, e.g. ["host1"]
     QString command;      // remote command; kind "crun": prints crun json
     QString kind;         // "crun" or "basic" (macOS load/uptime only)
+    bool windows = false; // a Windows host (crun.exe): log tail and Purge use crun, not a POSIX shell
+    QString crun;         // the crun program on the host (command without its trailing " json")
     bool optional = false;
     int timeoutS = 30;
 };
@@ -55,6 +57,8 @@ struct HostSnapshot {
     int threads = -1;
     qint64 memTotalKb = -1, memAvailKb = -1;
     double tempC = -1000;     // < -273: unknown
+    double benchSingle = -1, benchMulti = -1, benchCpm = -1;   // crun bench scores; < 0: none
+    QString benchTime;
     QVector<RunInfo> runs;
 };
 

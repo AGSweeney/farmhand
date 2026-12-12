@@ -1,0 +1,36 @@
+// Version information and application manifest of crun.exe.
+#include <winver.h>
+#include <winuser.h>
+
+#include "crun_version.h"
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "crun.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION CRUN_VERSION_MAJOR, CRUN_VERSION_MINOR, CRUN_VERSION_PATCH, 0
+PRODUCTVERSION CRUN_VERSION_MAJOR, CRUN_VERSION_MINOR, CRUN_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "farmhand"
+            VALUE "FileDescription", "farmhand crun: resumable build-and-test runner for a farm host"
+            VALUE "FileVersion", CRUN_VERSION_STR
+            VALUE "InternalName", "crun"
+            VALUE "LegalCopyright", "MIT License"
+            VALUE "OriginalFilename", "crun.exe"
+            VALUE "ProductName", "farmhand"
+            VALUE "ProductVersion", CRUN_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

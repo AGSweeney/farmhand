@@ -56,6 +56,10 @@ static int printOnce(Farm &farm)
                 .arg(s.memAvailKb >= 0 ? QString::number(s.memAvailKb / 1048576.0, 'f', 1) : QString("?"))
                 .arg(s.memTotalKb / 1048576.0, 0, 'f', 1)
                 .arg(s.tempC > -273 ? QString::number(s.tempC, 'f', 1) + " C" : QString("n/a")));
+        if (s.benchSingle > 0)
+            out(QString("   bench: 1-core %1, all-core %2, %3 compiles/min (%4)")
+                    .arg(s.benchSingle, 0, 'f', 0).arg(s.benchMulti, 0, 'f', 0)
+                    .arg(s.benchCpm > 0 ? QString::number(s.benchCpm, 'f', 0) : QString("-"), s.benchTime.left(10)));
         for (const RunInfo &r : s.runs) {
             out(QString("   %1 %2 %3/%4 passed %5 failed %6%7 elapsed %8%9  %10%11")
                     .arg(r.label, -22).arg(r.state, -13)

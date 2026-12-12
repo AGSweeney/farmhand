@@ -6,4 +6,4 @@
 . "$(cd "$(dirname "$0")" && pwd)/farm-lib.sh"
 [ $# -ge 2 ] || { sed -n '2,5p' "$0"; exit 2; }
 HOST=$1; shift
-remote "$HOST" "$(qargs "$@")" < /dev/null
+remote "$HOST" "$@" < /dev/null

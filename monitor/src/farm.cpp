@@ -86,6 +86,10 @@ AppConfig AppConfig::load(const QString &path, QString *warning)
         hc.kind = h["kind"].toString("crun");
         hc.command = h["command"].toString();
         if (hc.command.isEmpty() && hc.kind == "crun") hc.command = "~/farm/bin/crun json";
+        // "os": "windows", or automatic: a command that runs a .exe
+        const QString os = h["os"].toString();
+        hc.windows = os.isEmpty() ? hc.command.contains(".exe", Qt::CaseInsensitive) : os.compare("windows", Qt::CaseInsensitive) == 0;
+        hc.crun = hc.command.endsWith(" json") ? hc.command.chopped(5).trimmed() : hc.command;
         hc.optional = h["optional"].toBool(false);
         hc.timeoutS = qBound(5, h["timeout_s"].toInt(30), 300);
         if (!hc.name.isEmpty() && !hc.ssh.isEmpty()) c.hosts << hc;
@@ -141,6 +145,11 @@ bool parseCrunJson(const QByteArray &out, HostSnapshot &s, QString *err)
     s.memTotalKb = jInt(o["mem_total_kb"]);
     s.memAvailKb = jInt(o["mem_available_kb"]);
     s.tempC = o["temp_c"].isDouble() ? o["temp_c"].toDouble() : -1000;
+    const QJsonObject bj = o["bench"].toObject();   // crun bench, if it has been run
+    s.benchSingle = bj["single"].toDouble(-1);
+    s.benchMulti = bj["multi"].toDouble(-1);
+    s.benchCpm = bj["compiles_per_min"].toDouble(-1);
+    s.benchTime = bj["time"].toString();
     s.runs.clear();
     for (const QJsonValue &v : o["runs"].toArray()) {
         QJsonObject r = v.toObject();
@@ -401,6 +410,8 @@ Job *Farm::fetchLogTail(int i, const QString &label)
     const HostSnapshot &s = hosts_[i];
     static const QRegularExpression okLabel("^[A-Za-z0-9_.-]+$");
     if (s.runsDir.isEmpty() || s.runsDir.contains('\'') || !okLabel.match(label).hasMatch()) return nullptr;
+    if (cfg_.hosts[i].windows)   // crun.exe prints the same as the shell command below
+        return Job::run(ssh_, sshArgs(cfg_.hosts[i], cfg_.hosts[i].crun + " tail " + label + " 200"), 60000, this);
     QString f = s.runsDir + "/" + label;
     QString remote = QString("f='%1'; echo \"======== $f.status\"; cat \"$f.status\" 2>/dev/null; "
                              "echo; echo \"======== $f.log (last 200 lines)\"; "
@@ -415,6 +426,8 @@ Job *Farm::archiveRuns(int i, const QStringList &labels)
     if (s.runsDir.isEmpty() || s.runsDir.contains('\'') || labels.isEmpty()) return nullptr;
     for (const QString &l : labels)
         if (!okLabel.match(l).hasMatch()) return nullptr;
+    if (cfg_.hosts[i].windows)   // crun.exe archive: the same as the shell command below
+        return Job::run(ssh_, sshArgs(cfg_.hosts[i], cfg_.hosts[i].crun + " archive " + labels.join(' ')), 60000, this);
     QString remote = QString("d='%1'; mkdir -p \"$d/archive\" || exit 1; n=0; for l in %2; do "
                              "tail -n 1 \"$d/$l.status\" 2>/dev/null | grep -q '^DONE' || continue; "
                              "for e in all args build.log build_cmd fin log meta pid status test_cmd; do "

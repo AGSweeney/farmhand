@@ -82,6 +82,7 @@ Written with example entries next to the program on the first start; edit it and
     "hosts": [
         { "name": "host1", "ssh": ["builder@192.0.2.10"], "command": "~/farm/bin/crun json", "kind": "crun" },
         { "name": "host2", "ssh": ["host2", "-p", "2222"], "command": "su builder -s /bin/sh -c '~/farm/bin/crun json'" },
+        { "name": "winhost", "ssh": ["builder@192.0.2.13"], "command": "C:/farm/bin/crun.exe json" },
         { "name": "spare", "ssh": ["192.0.2.12"], "kind": "basic", "optional": true, "timeout_s": 20 }
     ]
 }
@@ -99,6 +100,7 @@ Written with example entries next to the program on the first start; edit it and
 | `hosts[].ssh` | ssh arguments before the remote command: an alias from `~/.ssh/config` or `user@address`, plus options |
 | `hosts[].command` | Remote command that prints `crun json` (kind `crun`; default `~/farm/bin/crun json`) |
 | `hosts[].kind` | `crun` (default) or `basic` |
+| `hosts[].os` | Optional: `windows` for a Windows host (`crun.exe`): the log tail and Purge then run `crun.exe tail` / `crun.exe archive` instead of a POSIX shell command. Default: a `command` that names an `.exe` is a Windows host |
 | `hosts[].optional` | A failure is grey, not UNREACHABLE, and does not turn the tray icon red |
 | `hosts[].timeout_s` | The ssh process is killed after this many seconds (5 to 300, default 30) |
 
@@ -120,7 +122,8 @@ See `pc-status.example.json`.
 
 ## What the window shows
 
-- **Host card**: reachable (green), UNREACHABLE (red) or not answering (grey, optional host); load
+- **Host card**: reachable (green), UNREACHABLE (red) or not answering (grey, optional host); the
+  `crun bench` scores in the header line, if the host has been benched; load
   (1-minute load against the thread count, with the 5- and 15-minute averages); memory used
   (total minus available); CPU temperature (amber at 70 C, red at 85 C).
 - **Runs**, newest first (the newest 20 on the host): label; state (RUNNING blue, DONE PASSED

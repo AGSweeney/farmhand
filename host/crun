@@ -19,6 +19,8 @@
 #   crun active             the label of the live foreground run, if any
 #   crun json               one JSON object: host, load, threads, memory, temperature, newest 20 runs
 #   crun pack LABEL         a tar of the run's files (status, log, build log) on stdout
+#   crun bench [--force]    host speed scores (1 core, all threads, compiles/min) to RUNS/bench.json;
+#                           refuses while a run is live (unless --force). CRUN_BENCH_THREADS caps threads
 #
 # Commands: BUILD_CMD and TEST_CMD, from (first found) the environment of start/submit/queue as
 # CRUN_BUILD_CMD / CRUN_TEST_CMD, a file .crun.conf at the top of SRC, crun.conf, the default
@@ -102,6 +104,7 @@ prepare() {
     case $NICE in ''|*[!0-9]*) die "NICE: a number, 0 = foreground" ;; esac
     [ -f "$RUNS/$L.status" ] && ! isDone "$L" && alive "$L" && die "REFUSED: '$L' is live; stop it first"
     for e in status log build.log pid args meta build_cmd test_cmd; do rm -f "$RUNS/$L.$e"; done
+    echo "$$ $BOOT" > "$RUNS/$L.pid"   # this process stands in until the run writes its own pid
     b=${BUILD_CMD:-}; t=${TEST_CMD:-}
     if [ -r "$SRC/.crun.conf" ]; then
         pb=$( BUILD_CMD=; . "$SRC/.crun.conf" > /dev/null 2>&1; printf '%s' "${BUILD_CMD:-}" )
@@ -150,7 +153,11 @@ _run() {
     mkdir -p "$BUILD"
     $NC sh -c "$(cat "$RUNS/$L.build_cmd")" >> "$RUNS/$L.build.log" 2>&1
     b=$?; echo "build exit $b $(now)" >> "$S"
-    if [ $b -ne 0 ]; then tail -40 "$RUNS/$L.build.log" >> "$S"; echo "DONE FAILED-BUILD" >> "$S"; return; fi
+    if [ $b -ne 0 ]; then
+        tail -40 "$RUNS/$L.build.log" >> "$S"; echo "DONE FAILED-BUILD" >> "$S"
+        [ "$NICE" = 0 ] && sh "$ME" boot > /dev/null 2>&1   # preempted background runs continue
+        return
+    fi
     if [ -n "$TC" ]; then
         # one unit: the whole test command
         echo "tests 1, with a result 0, to run 1" >> "$S"
@@ -197,6 +204,92 @@ _queue() {
     echo "dequeued after $A $(now)" >> "$RUNS/$L.status"
     [ "$(metaGet "$L" NICE)" = 0 ] && preemptBackground
     _run "$L"
+}
+
+# ---- crun bench: host speed scores (higher is better), saved to RUNS/bench.json ----
+# single = 100 / seconds of one unit of work on one core; multi = 100 * threads / seconds of one
+# unit on every thread at once; compiles_per_min = compiles of a fixed C file at -O2, all threads.
+bench() {
+    if [ "${1:-}" != --force ]; then
+        for l in $(labels); do
+            case $(state "$l") in RUNNING|QUEUED) die "REFUSED: run '$l' is live (a loaded host scores low); crun bench --force benches anyway" ;; esac
+        done
+    fi
+    thr=${CRUN_BENCH_THREADS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+    cc=${CC:-cc}
+    D=$RUNS/.bench; rm -rf "$D"; mkdir -p "$D" || die "cannot create $D"
+    cat > "$D/bench.c" <<'BENCH_C'
+/* crun bench: a fixed integer + floating-point workload; prints elapsed seconds.
+   usage: bench work PROCS   (PROCS processes, each doing one unit of work)
+          bench time CMD...  (runs CMD through the shell, prints elapsed seconds)
+   Also the fixed C file of the compile rate. crun.exe runs work() natively with threads. */
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <time.h>
+#ifndef _WIN32
+#include <unistd.h>
+#include <sys/wait.h>
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+#endif
+
+static volatile uint64_t sink;
+static void work(void)
+{
+    enum { N = 1 << 16 };                       /* 512 KB table: L2-sized */
+    static uint64_t tab[N];
+    uint64_t x = 88172645463325252ull, h = 0;
+    for (int i = 0; i < N; ++i) tab[i] = (uint64_t)i * 0x9E3779B97F4A7C15ull;
+    double acc = 0, y = 0.5;
+    for (long r = 0; r < 900000000L; ++r) {
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;          /* xorshift */
+        uint64_t *p = &tab[x & (N - 1)];
+        *p = (*p ^ x) * 0xff51afd7ed558ccdull; h += *p >> 29;
+        y = y * 0.999999 + 1e-7; acc += ((y * 1.5 - 0.25) * y + 0.125) * y;   /* fp dependency chain */
+    }
+    sink = h + (uint64_t)acc;
+}
+
+int main(int argc, char **argv)
+{
+#ifndef _WIN32
+    if (argc >= 3 && argv[1][0] == 'w') {
+        int n = atoi(argv[2]); if (n < 1) n = 1;
+        double t0 = now();
+        for (int i = 0; i < n; ++i) if (fork() == 0) { work(); _exit(0); }
+        while (wait(NULL) > 0) {}
+        printf("%.3f\n", now() - t0);
+        return 0;
+    }
+    if (argc >= 3 && argv[1][0] == 't') {
+        double t0 = now(); int rc = system(argv[2]);
+        printf("%.3f\n", now() - t0);
+        return rc != 0;
+    }
+#else
+    if (argc >= 2 && argv[1][0] == 'w') { work(); return 0; }
+#endif
+    fprintf(stderr, "usage: bench work PROCS | bench time CMD\n");
+    return 2;
+}
+BENCH_C
+    $cc -O2 -o "$D/bench" "$D/bench.c" > "$D/cc.log" 2>&1 || { r=$(head -3 "$D/cc.log"); rm -rf "$D"; die "cannot compile the benchmark with $cc: $r"; }
+    echo "bench: 1 core..."
+    s1=$("$D/bench" work 1)
+    echo "bench: $thr threads..."
+    sm=$("$D/bench" work "$thr")
+    case "$s1 $sm" in [0-9]*.*' '[0-9]*.*) ;; *) rm -rf "$D"; die "the benchmark did not run (got '$s1' '$sm')" ;; esac
+    n=$((thr * 8)); [ $n -lt 16 ] && n=16
+    echo "bench: $n compiles, $thr at a time..."
+    sc=$(cd "$D" && ./bench time "i=0; while [ \$i -lt $n ]; do echo \$i; i=\$((i + 1)); done | xargs -n 1 -P $thr sh -c '$cc -O2 -c bench.c -o c\$1.o' sh") || sc=
+    ver=$($cc --version 2>/dev/null | head -1)
+    rm -rf "$D"
+    awk -v s1="$s1" -v sm="$sm" -v sc="$sc" -v thr="$thr" -v n="$n" -v t="$(now)" -v cc="$(js "${ver:-$cc}")" 'BEGIN {
+        cpm = sc > 0 ? sprintf("%.0f", n * 60 / sc) : "null"; cs = sc > 0 ? sc : "null"
+        printf "{\"time\":\"%s\",\"threads\":%d,\"single\":%.1f,\"multi\":%.1f,\"compiles_per_min\":%s,\"single_s\":%s,\"multi_s\":%s,\"compile_s\":%s,\"cc\":%s}\n",
+            t, thr, 100 / s1, 100 * thr / sm, cpm, s1, sm, cs, cc }' > "$RUNS/bench.json.new" && mv "$RUNS/bench.json.new" "$RUNS/bench.json"
+    cat "$RUNS/bench.json"
 }
 
 # ---- crun json: telemetry for the monitor (one JSON object on stdout) ----
@@ -316,8 +409,9 @@ json() {
     case $t in ''|*[!0-9]*) ;; *) tc=$((t / 1000)).$((t % 1000 / 100)) ;; esac
     printf '{"schema":2,"host":%s,"time":"%s","epoch":%s,"uptime_s":%s,"load":[%s,%s,%s],"cpu_threads":%s,' \
         "$(js "$(uname -n)")" "$NOWISO" "$NOW" "$(jn "$up")" "$(jn "$l1")" "$(jn "$l5")" "$(jn "$l15")" "$(jn "$thr")"
-    printf '"mem_total_kb":%s,"mem_available_kb":%s,"temp_c":%s,"runs_dir":%s,"runs":[' \
-        "$(jn "$mt")" "$(jn "$ma")" "$(jn "$tc")" "$(js "$RUNS")"
+    bj=null; [ -r "$RUNS/bench.json" ] && { read -r bj < "$RUNS/bench.json"; case $bj in '{'*'}') ;; *) bj=null ;; esac; }
+    printf '"mem_total_kb":%s,"mem_available_kb":%s,"temp_c":%s,"bench":%s,"runs_dir":%s,"runs":[' \
+        "$(jn "$mt")" "$(jn "$ma")" "$(jn "$tc")" "$bj" "$(js "$RUNS")"
     sep=; nq=0
     for s in $(ls -t "$RUNS"/*.status 2>/dev/null | head -20); do
         l=${s##*/}; l=${l%.status}
@@ -383,6 +477,7 @@ resume)
     else
         [ -n "$(liveForeground)" ] && die "REFUSED: a foreground run is active; '$L' resumes when it ends"
     fi
+    echo "$$ $BOOT" > "$RUNS/$L.pid"   # never DIED between the resumed line and the launch
     echo "resumed $(now)" >> "$RUNS/$L.status"
     launch _run "$L"; sleep 1; echo "resumed run '$L'"
     ;;
@@ -433,5 +528,6 @@ pack)
 _run) _run "$1" ;;
 _queue) _queue "$1" ;;
 json) json ;;
-*) sed -n '2,31p' "$ME"; exit 2 ;;
+bench) bench "$@" ;;
+*) sed -n '2,33p' "$ME"; exit 2 ;;
 esac

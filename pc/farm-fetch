@@ -6,7 +6,7 @@
 [ $# -ge 2 ] || { sed -n '2,4p' "$0"; exit 2; }
 HOST=$1; LABEL=$2; DEST=${3:-farm-results/$HOST/$LABEL}
 mkdir -p "$DEST" || exit 2
-remote "$HOST" "pack $(q "$LABEL")" < /dev/null | tar -xf - -C "$DEST" || die "fetch failed"
+remote "$HOST" pack "$LABEL" < /dev/null | tar -xf - -C "$DEST" || die "fetch failed"
 cat "$DEST/$LABEL.status"
 echo "--- files in $DEST"
 ls -l "$DEST"

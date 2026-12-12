@@ -148,6 +148,19 @@ s=$(waitState send1); [ "$s" = "DONE PASSED" ] && ok "same label sent again: $s"
 [ -f "$T/work/send1/src/other.txt" ] && [ ! "$T/work/send1/src/hello.txt" -nt "$T/marker" ] &&
     ok "unchanged file keeps its old time (incremental build)" || bad "unchanged file got a new time"
 
+echo "== bench"
+if command -v "${CC:-cc}" > /dev/null && ! uname | grep -qi 'mingw\|msys\|cygwin'; then
+    CRUN_BUILD_CMD=true CRUN_TEST_CMD='sleep 5' $CRUN start bench-busy "$T/gen" "$T/gen/b" 1 10 > /dev/null
+    r=$($CRUN bench 2>&1)
+    case $r in *REFUSED*) ok "bench refused while a run is live" ;; *) bad "bench while busy: $r" ;; esac
+    $CRUN stop bench-busy > /dev/null
+    CRUN_BENCH_THREADS=2 $CRUN bench > /dev/null && grep -q '"compiles_per_min":[0-9]' "$T/runs/bench.json" &&
+        ok "bench: $(cat "$T/runs/bench.json")" || bad "bench"
+    $CRUN json | grep -q '"bench":{"time"' && ok "json carries the bench scores" || bad "json: no bench"
+else
+    echo "   skipped (no POSIX C compiler)"
+fi
+
 echo
 if [ $fails -eq 0 ]; then echo "ALL PASSED"; rm -rf "$T"; else echo "$fails FAILED (files kept in $T)"; fi
 [ $fails -eq 0 ]

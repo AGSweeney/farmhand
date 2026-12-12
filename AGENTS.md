@@ -5,7 +5,7 @@ the user's spare machines and then use it to build and test their projects. Read
 for the idea. This file is the procedure. Work in small verified steps, and tell the user what you
 did and what you found after each phase.
 
-Terms: **PC** = the user's own machine where you run. **Host** = a farm machine (Linux or macOS).
+Terms: **PC** = the user's own machine where you run. **Host** = a farm machine (Linux, macOS or Windows).
 `FH` = the path of this repository on the PC.
 
 ## Ground rules
@@ -137,6 +137,13 @@ Expect `DONE PASSED` (or the project's known failures). Record per host how long
 tests took: this is the host's speed, the basis for choosing hosts later. If the build fails on
 one host only, that is a portability finding: report it with the compiler and the error.
 
+**Benchmark every host once** while it is idle: `FH/pc/farm-crun HOST bench`. It writes three scores
+(higher is faster) to `RUNS/bench.json`, shown by `crun json` and the monitor: `single` (one core),
+`multi` (all threads at once) and `compiles_per_min` (a fixed C file at -O2 on all threads; usually
+what matters most for a build farm). It takes a few seconds per unit of work and loads every core,
+so it refuses while a run is live; never bench a host that is running work (`--force` exists for
+the user, not for you). Bench again after hardware, BIOS or power-mode changes.
+
 ### 1.8 Monitor
 
 Build it (`FH/monitor/README.md`, Build section; on Windows the Qt MinGW kit). Start it once to
@@ -144,6 +151,44 @@ create `hosts.json` next to the program, then replace the example hosts with the
 ssh targets; `command` = the crun path plus ` json`, inside the wrapper if there is one).
 Optionally set `pc_repos` (the user's repositories, to list worktrees and uncommitted changes) and
 `pc_status_file`. Check with `FarmMonitor --once`: every host OK. Show the user how to open it.
+
+### 1.9 Windows hosts
+
+A Windows 10/11 machine runs `crun.exe` (README, "Windows hosts"). Steps, in order:
+
+1. **OpenSSH Server** (needs admin: the user does it, or approves it). Settings, System, Optional
+   features, add "OpenSSH Server"; then in an elevated PowerShell `Start-Service sshd;
+   Set-Service sshd -StartupType Automatic`. Keys: `C:\Users\USER\.ssh\authorized_keys` for a normal
+   user; for a user in the Administrators group the server reads
+   `C:\ProgramData\ssh\administrators_authorized_keys` instead (owned by Administrators/SYSTEM only).
+2. **Default shell**: leave cmd.exe (the server's default; the PC helpers are tested with it).
+   PowerShell also works for plain arguments: `New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name
+   DefaultShell -Value C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` (admin).
+3. **crun.exe**: from the GitHub release (verify `SHA256SUMS`) or built from `host/win/`. Put it and
+   `host/win/crun.conf.example` (as `crun.conf`) in `C:\farm\bin` (`scp` works: `scp crun.exe
+   HOST:C:/farm/bin/`). Check: `ssh HOST C:/farm/bin/crun.exe json`.
+4. **crun.conf**: put the toolchain on `PATH` there (`export PATH="C:/.../cmake/bin;...;$PATH"`):
+   runs started at boot or through WMI see only the user's and system's PATH, not the ssh session's.
+   CMake + Ninja + MinGW: `export CMAKE_GENERATOR=Ninja`. MSVC: a `BUILD_CMD` that calls `vcvars64.bat`
+   first (example in the file). `ctest` must be on the PATH for the default (ctest) test mode.
+5. **Boot resume**: on the host, in an elevated prompt, `C:\farm\bin\crun.exe install` (a Task
+   Scheduler task "farmhand-crun-boot" runs `crun boot` at startup as that user, logged on or not; it
+   asks for no password, so network shares are not available to it). Without admin:
+   `crun.exe install --logon` (at the user's logon). Show the user `crun.exe install --dry-run` first.
+6. **Register**: `farm-hosts.conf` line `winhost  USER@ADDRESS  C:/farm/bin/crun.exe` (a path ending
+   in `.exe` = Windows quoting; no WRAPPER); monitor `hosts.json` `"command": "C:/farm/bin/crun.exe
+   json"`. Then the smoke run (1.7).
+
+Updating `crun.exe` while runs are live: a running exe cannot be overwritten, but it can be renamed:
+`move /y C:\farm\bin\crun.exe C:\farm\bin\crun.old.exe` then move the new one in.
+
+Caveats to tell the user (do not change these settings yourself):
+- **Antivirus**: Defender (or another scanner) scans every file a build writes and slows builds a
+  lot; an unsigned new exe that starts detached processes may also be flagged. Suggest an exclusion
+  for `C:\farm` only with the user's OK; code signing is the fix for whoever distributes the exe.
+- **Sleep**: a sleeping PC stops its runs; the user should set "Sleep: never" on AC power for a host.
+- **Windows Update** restarts the machine: the boot task resumes unfinished runs (DIED until then).
+  Active hours or a paused update window avoid restarts in the middle of long runs.
 
 Finally write a short `FARM.md` (or a section in the user's project notes) for the user and for
 future sessions: hosts, speeds, compilers, paths, quirks. Keep personal data out of public repos.
@@ -168,6 +213,9 @@ FH/pc/farm-send [-j JOBS] [-n NICE] [-r REF] HOST LABEL [test args]
 
 ### Choosing hosts and keeping them busy
 
+- Choose hosts by the bench scores and the measured smoke runs, not by guesses: `single` for short,
+  latency-bound checks (a few tests, one slow test), `multi` and `compiles_per_min` for builds and
+  long parallel suites.
 - Send the run the user waits for to the fastest free host (measured in 1.7, not guessed). Send
   the same commit to the other hosts too when a portability check is useful: it costs nothing
   while they are idle.

@@ -5,3 +5,5 @@ host1    builder@192.0.2.10                   ~/farm/bin/crun
 host2    host2                                ~/farm/bin/crun
 # a host where the runs belong to another user than the ssh login:
 #host3   admin@192.0.2.12                     /opt/farm/bin/crun   su builder -s /bin/sh -c
+# a Windows host (OpenSSH server, crun.exe): a full path ending in .exe, no WRAPPER
+#winhost builder@192.0.2.13                 C:/farm/bin/crun.exe

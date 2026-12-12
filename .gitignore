@@ -7,3 +7,7 @@ pc-status.json
 # local hosts file and fetched results of the pc/ helpers
 pc/farm-hosts.conf
 farm-results/
+# crun.exe build and self-test outputs
+host/win/build/
+host/win/build-*/
+host/win/testwork/
