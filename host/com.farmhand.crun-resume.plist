@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- launchd (macOS): resume unfinished crun runs at login/boot. Set the paths, then:
+       cp com.farmhand.crun-resume.plist ~/Library/LaunchAgents/
+       launchctl load ~/Library/LaunchAgents/com.farmhand.crun-resume.plist
+     As a LaunchAgent it runs when the user logs in (turn on automatic login for a headless Mac);
+     as a LaunchDaemon (/Library/LaunchDaemons, owned by root) add a UserName key instead. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.farmhand.crun-resume</string>
+  <key>ProgramArguments</key><array><string>/bin/sh</string><string>/Users/builder/farm/bin/crun</string><string>boot</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>/Users/builder/farm/runs/crun-boot.log</string>
+  <key>StandardErrorPath</key><string>/Users/builder/farm/runs/crun-boot.log</string>
+</dict></plist>

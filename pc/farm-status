@@ -1,0 +1,18 @@
+#!/bin/sh
+# farm-status [-j] [HOST...]
+#   Every run of every host (or the hosts named) with its state: crun list. -j: the raw crun json
+#   of each host, one line per host. A host that does not answer is reported and skipped.
+. "$(cd "$(dirname "$0")" && pwd)/farm-lib.sh"
+J=0
+[ "${1:-}" = -j ] && { J=1; shift; }
+[ $# -gt 0 ] || set -- $(hostNames)
+rc=0
+for h in "$@"; do
+    if [ $J = 1 ]; then
+        out=$(remote "$h" json < /dev/null 2>&1) && echo "$out" || { echo "{\"host\":\"$h\",\"error\":\"unreachable\"}"; rc=1; }
+    else
+        echo "== $h"
+        remote "$h" list < /dev/null 2>&1 | sed 's/^/   /' || { echo "   (unreachable)"; rc=1; }
+    fi
+done
+exit $rc

@@ -1,0 +1,437 @@
+#!/bin/sh
+# crun - resumable build-and-test runs on a farm host (POSIX sh: busybox ash, dash, bash, macOS sh).
+#
+#   crun start LABEL SRC BUILD JOBS NICE [test args...]
+#        Build SRC into BUILD and run the tests in the background. NICE 0 is a foreground run: only
+#        one at a time (REFUSED otherwise), and it preempts background runs. NICE > 0 is a background
+#        run: niced, preempted by a foreground start and resumed automatically when that one ends.
+#   crun submit LABEL COMMIT JOBS NICE [test args...]
+#        Read a tar of the sources on stdin (git archive), unpack it to WORK/LABEL/src (replacing an
+#        older copy) and start the run with BUILD = WORK/LABEL/build. Records COMMIT with the run.
+#   crun queue AFTER LABEL SRC BUILD JOBS NICE [test args...]
+#        Like start, but the run starts only when run AFTER is DONE (any result). State: QUEUED.
+#   crun status LABEL [N]   status file, the state, and the last N log lines (default 25)
+#   crun wait LABEL         blocks up to 9 minutes; returns early when the run is DONE or DIED
+#   crun stop [LABEL]       stops the run (default: the live foreground run); it is not resumed
+#   crun resume LABEL       continues a DIED or PREEMPTED run (ctest: only tests without a result)
+#   crun boot               resumes every unfinished run after a reboot (called by the boot hook)
+#   crun list               every run and its state
+#   crun active             the label of the live foreground run, if any
+#   crun json               one JSON object: host, load, threads, memory, temperature, newest 20 runs
+#   crun pack LABEL         a tar of the run's files (status, log, build log) on stdout
+#
+# Commands: BUILD_CMD and TEST_CMD, from (first found) the environment of start/submit/queue as
+# CRUN_BUILD_CMD / CRUN_TEST_CMD, a file .crun.conf at the top of SRC, crun.conf, the default
+# (CMake). They run with sh -c in BUILD (TEST_CMD gets the test args as "$@") and see SRC BUILD
+# JOBS LABEL. The commands are saved with the run, so a resume uses the same ones.
+# Empty TEST_CMD (the default) means ctest, with checkpoints: a test that has a result line in
+# LABEL.log is never run again; a resume rebuilds (a no-op if nothing changed) and runs the rest.
+# A TEST_CMD is one unit: a resume runs the whole command again.
+# Liveness: LABEL.pid holds "pid boot_id"; a run without DONE whose process is gone, or that was
+# started in an earlier boot, is DIED. Settings: crun.conf next to this script (optional).
+set -u
+export LC_ALL=C
+ME=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+RUNS=$HOME/farm/runs
+WORK=$HOME/farm/work
+CMAKE_ARGS=
+DEFAULT_BUILD_CMD='cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release $CMAKE_ARGS && cmake --build "$BUILD" --parallel "$JOBS"'
+[ -r "$(dirname "$ME")/crun.conf" ] && . "$(dirname "$ME")/crun.conf"
+export CMAKE_ARGS
+mkdir -p "$RUNS"
+if [ -r /proc/sys/kernel/random/boot_id ]; then BOOT=$(cat /proc/sys/kernel/random/boot_id)
+elif [ -r /proc/stat ] && grep -q '^btime' /proc/stat; then BOOT=$(awk '/^btime/ { print $2 }' /proc/stat)
+elif command -v sysctl > /dev/null; then BOOT=$(sysctl -n kern.boottime 2>/dev/null | sed 's/[^0-9]//g')   # macOS
+else BOOT=0; fi
+[ -n "$BOOT" ] || BOOT=0
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+die() { echo "$*"; exit 2; }
+okLabel() { case "$1" in ''|*[!A-Za-z0-9_.-]*) die "LABEL: letters, digits, _ . - only";; esac; }
+
+# metaGet LABEL KEY: one value of LABEL.meta (KEY=value lines)
+metaGet() { sed -n "s/^$2=//p" "$RUNS/$1.meta" 2>/dev/null | head -1; }
+lastLine() { tail -1 "$RUNS/$1.status" 2>/dev/null; }
+isDone() { grep -q '^DONE' "$RUNS/$1.status" 2>/dev/null; }
+# alive LABEL: true if the run's process exists in this boot
+alive() {
+    [ -f "$RUNS/$1.pid" ] || return 1
+    set -- $(cat "$RUNS/$1.pid") "" ""
+    [ "$2" = "$BOOT" ] && kill -0 "$1" 2>/dev/null
+}
+state() {
+    if isDone "$1"; then grep '^DONE' "$RUNS/$1.status" | tail -1; return; fi
+    case $(lastLine "$1") in
+    QUEUED*) if alive "$1"; then echo QUEUED; else echo DIED; fi ;;
+    PREEMPTED*) echo PREEMPTED ;;
+    *) if alive "$1"; then echo RUNNING; else echo DIED; fi ;;
+    esac
+}
+labels() { for s in "$RUNS"/*.status; do [ -f "$s" ] || continue; l=${s##*/}; l=${l%.status}; [ -f "$RUNS/$l.meta" ] && echo "$l"; done; }
+liveForeground() {   # prints the label of a live foreground run, if any
+    for l in $(labels); do
+        [ "$(state "$l")" = RUNNING ] && [ "$(metaGet "$l" NICE)" = 0 ] && { echo "$l"; return; }
+    done
+}
+killRun() {          # killRun LABEL: kill the run's process group (or the process if it has none)
+    set -- $(cat "$RUNS/$1.pid" 2>/dev/null) "" ""
+    [ -n "$1" ] && [ "$2" = "$BOOT" ] || return 0
+    kill -TERM -"$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null
+    sleep 2
+    kill -KILL -"$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null
+    return 0
+}
+launch() {           # launch MODE LABEL: run "crun MODE LABEL" detached, in its own session if possible
+    if command -v setsid > /dev/null; then setsid sh "$ME" "$1" "$2" > /dev/null 2>&1 < /dev/null &
+    elif command -v perl > /dev/null; then          # macOS has no setsid
+        perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh "$ME" "$1" "$2" > /dev/null 2>&1 < /dev/null &
+    else nohup sh "$ME" "$1" "$2" > /dev/null 2>&1 < /dev/null &
+    fi
+}
+preemptBackground() {
+    for l in $(labels); do
+        if [ "$(state "$l")" = RUNNING ] && [ "$(metaGet "$l" NICE)" != 0 ]; then
+            killRun "$l"; echo "PREEMPTED $(now)" >> "$RUNS/$l.status"
+        fi
+    done
+}
+
+# prepare LABEL SRC BUILD JOBS NICE [args]: write the run files (meta, args, commands); no start
+prepare() {
+    L=$1; SRC=$2; BUILD=$3; JOBS=$4; NICE=$5; shift 5
+    case $JOBS in ''|*[!0-9]*) die "JOBS: a number" ;; esac
+    case $NICE in ''|*[!0-9]*) die "NICE: a number, 0 = foreground" ;; esac
+    [ -f "$RUNS/$L.status" ] && ! isDone "$L" && alive "$L" && die "REFUSED: '$L' is live; stop it first"
+    for e in status log build.log pid args meta build_cmd test_cmd; do rm -f "$RUNS/$L.$e"; done
+    b=${BUILD_CMD:-}; t=${TEST_CMD:-}
+    if [ -r "$SRC/.crun.conf" ]; then
+        pb=$( BUILD_CMD=; . "$SRC/.crun.conf" > /dev/null 2>&1; printf '%s' "${BUILD_CMD:-}" )
+        pt=$( TEST_CMD=; . "$SRC/.crun.conf" > /dev/null 2>&1; printf '%s' "${TEST_CMD:-}" )
+        [ -n "$pb" ] && b=$pb
+        [ -n "$pt" ] && t=$pt
+    fi
+    [ -n "${CRUN_BUILD_CMD:-}" ] && b=$CRUN_BUILD_CMD
+    [ -n "${CRUN_TEST_CMD:-}" ] && t=$CRUN_TEST_CMD
+    printf '%s\n' "${b:-$DEFAULT_BUILD_CMD}" > "$RUNS/$L.build_cmd"
+    printf '%s\n' "$t" > "$RUNS/$L.test_cmd"
+    printf 'SRC=%s\nBUILD=%s\nJOBS=%s\nNICE=%s\nCOMMIT=%s\nAFTER=%s\n' \
+        "$SRC" "$BUILD" "$JOBS" "$NICE" "${COMMIT:-}" "${AFTER:-}" > "$RUNS/$L.meta"
+    if [ $# -gt 0 ]; then printf '%s\n' "$@"; fi > "$RUNS/$L.args"
+    if [ -n "$t" ]; then m=cmd; else m=ctest; fi
+    echo "start $(now) $m $*" > "$RUNS/$L.status"
+}
+# begin LABEL: start a prepared run now (foreground rules apply)
+begin() {
+    if [ "$(metaGet "$1" NICE)" = 0 ]; then
+        f=$(liveForeground); [ -n "$f" ] && [ "$f" != "$1" ] && { echo "REFUSED: run '$f' is still active; wait for it or stop it"; return 1; }
+        preemptBackground
+    fi
+    launch _run "$1"; sleep 1
+}
+
+# Test names with a result in the run's ctest log (one per line).
+finishedTests() {
+    grep -E 'Test +#[0-9]+: [A-Za-z0-9_.-]+ [.]*( +Passed|[*]{3})' "$RUNS/$1.log" 2>/dev/null | grep -v 'Not Run' |
+        sed 's/.*Test *#[0-9]*: \([A-Za-z0-9_.-]*\) .*/\1/' | sort -u
+}
+failedTests() {
+    grep -E 'Test +#[0-9]+: [A-Za-z0-9_.-]+ \.*[*]{3}' "$RUNS/$1.log" 2>/dev/null | grep -v 'Not Run' |
+        sed 's/.*Test *#[0-9]*: \([A-Za-z0-9_.-]*\) .*/\1/' | sort -u
+}
+
+_run() {
+    L=$1; S=$RUNS/$L.status
+    SRC=$(metaGet "$L" SRC); BUILD=$(metaGet "$L" BUILD); JOBS=$(metaGet "$L" JOBS); NICE=$(metaGet "$L" NICE)
+    export SRC BUILD JOBS LABEL="$L"
+    echo "$$ $BOOT" > "$RUNS/$L.pid"
+    set --; while IFS= read -r a; do set -- "$@" "$a"; done < "$RUNS/$L.args"
+    TC=$(cat "$RUNS/$L.test_cmd")
+    echo "attempt $(now) boot $BOOT" >> "$S"
+    NC=""; [ "$NICE" != 0 ] && NC="nice -n $NICE"
+    mkdir -p "$BUILD"
+    $NC sh -c "$(cat "$RUNS/$L.build_cmd")" >> "$RUNS/$L.build.log" 2>&1
+    b=$?; echo "build exit $b $(now)" >> "$S"
+    if [ $b -ne 0 ]; then tail -40 "$RUNS/$L.build.log" >> "$S"; echo "DONE FAILED-BUILD" >> "$S"; return; fi
+    if [ -n "$TC" ]; then
+        # one unit: the whole test command
+        echo "tests 1, with a result 0, to run 1" >> "$S"
+        echo "=== crun attempt $(now): test command" >> "$RUNS/$L.log"
+        ( cd "$BUILD" && $NC sh -c "$TC" sh "$@" ) >> "$RUNS/$L.log" 2>&1
+        rc=$?
+        echo "=== crun: test command exit $rc" >> "$RUNS/$L.log"
+        echo "test exit $rc $(now)" >> "$S"
+        if [ $rc -eq 0 ]; then echo "results: 1 of 1, failed 0, no result 0" >> "$S"; echo "DONE PASSED" >> "$S"
+        else echo "results: 1 of 1, failed 1, no result 0" >> "$S"; echo "DONE FAILED" >> "$S"; fi
+    else
+        ( cd "$BUILD" && ctest -N "$@" ) | sed -n 's/^ *Test *#[0-9]*: \([A-Za-z0-9_.-]*\)$/\1/p' | sort -u > "$RUNS/$L.all"
+        finishedTests "$L" > "$RUNS/$L.fin"
+        n=$(comm -23 "$RUNS/$L.all" "$RUNS/$L.fin" | wc -l | tr -d ' ')
+        rem=$(comm -23 "$RUNS/$L.all" "$RUNS/$L.fin" | tr '\n' '|' | sed 's/|$//')
+        echo "tests $(wc -l < "$RUNS/$L.all" | tr -d ' '), with a result $(wc -l < "$RUNS/$L.fin" | tr -d ' '), to run $n" >> "$S"
+        if [ -n "$rem" ]; then
+            echo "=== crun attempt $(now): $n tests" >> "$RUNS/$L.log"
+            ( cd "$BUILD" && $NC ctest -j"$JOBS" --output-on-failure "$@" -R "^($rem)\$" ) >> "$RUNS/$L.log" 2>&1
+            echo "ctest exit $? $(now)" >> "$S"
+        fi
+        finishedTests "$L" > "$RUNS/$L.fin"
+        missing=$(comm -23 "$RUNS/$L.all" "$RUNS/$L.fin" | wc -l | tr -d ' ')
+        failed=$(failedTests "$L" | wc -l | tr -d ' ')
+        echo "results: $(wc -l < "$RUNS/$L.fin" | tr -d ' ') of $(wc -l < "$RUNS/$L.all" | tr -d ' '), failed $failed, no result $missing" >> "$S"
+        if [ "$failed" -eq 0 ] && [ "$missing" -eq 0 ]; then echo "DONE PASSED" >> "$S"; else echo "DONE FAILED" >> "$S"; fi
+        rm -f "$RUNS/$L.all" "$RUNS/$L.fin"
+    fi
+    # a foreground run that ends lets preempted background runs continue
+    [ "$NICE" = 0 ] && sh "$ME" boot > /dev/null 2>&1
+}
+
+# _queue LABEL: wait until run AFTER is DONE, then become the run (same process)
+_queue() {
+    L=$1; A=$(metaGet "$L" AFTER)
+    echo "$$ $BOOT" > "$RUNS/$L.pid"
+    while :; do
+        case $(lastLine "$L") in QUEUED*) ;; *) exit 0 ;; esac          # stopped meanwhile
+        if isDone "$A" || [ ! -f "$RUNS/$A.status" ]; then
+            if [ "$(metaGet "$L" NICE)" != 0 ] || [ -z "$(liveForeground)" ]; then break; fi
+        fi
+        sleep "${QUEUE_POLL_S:-30}"
+    done
+    echo "dequeued after $A $(now)" >> "$RUNS/$L.status"
+    [ "$(metaGet "$L" NICE)" = 0 ] && preemptBackground
+    _run "$L"
+}
+
+# ---- crun json: telemetry for the monitor (one JSON object on stdout) ----
+# Strings: \ and " escaped, tab and newline become spaces, other control characters are dropped.
+js() {
+    case $1 in
+    *[\\\"[:cntrl:]]*) printf '"%s"' "$(printf '%s' "$1" | tr '\t\r\n' '   ' | tr -d '\000-\037' |
+                                         sed 's/\\/\\\\/g; s/"/\\"/g')" ;;
+    *) printf '"%s"' "$1" ;;
+    esac
+}
+jsn() { if [ -n "$1" ]; then js "$1"; else printf null; fi; }                  # string or null
+jn() { case $1 in ''|*[!0-9.-]*) printf null ;; *) printf '%s' "$1" ;; esac; }  # number or null
+# isoEpoch YYYY-MM-DDThh:mm:ssZ: sets EP to the epoch seconds (empty if not a time); no date -d
+isoEpoch() {
+    EP=
+    case ${1:-} in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*) ;; *) return ;; esac
+    t=$1; y=${t%%-*}; t=${t#*-}; m=${t%%-*}; t=${t#*-}; d=${t%%T*}; t=${t#*T}
+    hh=${t%%:*}; t=${t#*:}; mi=${t%%:*}; t=${t#*:}; ss=${t%%Z*}
+    m=${m#0}; d=${d#0}; hh=${hh#0}; mi=${mi#0}; ss=${ss#0}
+    if [ "$m" -gt 2 ]; then mp=$((m - 3)); else mp=$((m + 9)); y=$((y - 1)); fi
+    era=$((y / 400)); yoe=$((y - era * 400))
+    doe=$((yoe * 365 + yoe / 4 - yoe / 100 + (153 * mp + 2) / 5 + d - 1))
+    EP=$(( (era * 146097 + doe - 719468) * 86400 + hh * 3600 + mi * 60 + ss ))
+}
+cpuTemp() {          # CPU temperature in millidegrees C, or nothing
+    for h in /sys/class/hwmon/hwmon*; do
+        [ -r "$h/name" ] && [ -r "$h/temp1_input" ] || continue
+        read -r n < "$h/name"
+        case $n in coretemp|k10temp|zenpower|cpu_thermal|soc_thermal) cat "$h/temp1_input"; return ;; esac
+    done
+    for z in /sys/class/thermal/thermal_zone*; do
+        [ -r "$z/temp" ] && [ -r "$z/type" ] || continue
+        read -r n < "$z/type"
+        case $n in x86_pkg_temp|cpu*|soc*|acpitz) cat "$z/temp"; return ;; esac
+    done
+}
+jsonRun() {          # jsonRun LABEL: one run object
+    l=$1; f=$RUNS/$l
+    st=$(state "$l"); case $st in DONE*) set -- $st; st="$1 ${2:-}" ;; esac
+    start=; att=; last=; total=; mode=
+    while IFS= read -r line; do
+        case $line in
+        "start "*) start=${line#start }; mode=${start#* }; mode=${mode%% *}; start=${start%% *}; last=$start ;;
+        "attempt "*) att=${line#attempt }; att=${att%% *}; last=$att ;;
+        "tests "*", with a result"*) total=${line#tests }; total=${total%%,*} ;;
+        "build exit "*|"ctest exit "*|"test exit "*|"resumed "*|"PREEMPTED "*|"DONE STOPPED "*|"dequeued "*) last=${line##* } ;;
+        esac
+    done < "$f.status"
+    src=; jobs=; nc=; commit=; after=; args=
+    if [ -f "$f.meta" ]; then
+        while IFS='=' read -r k v; do
+            case $k in SRC) src=$v ;; JOBS) jobs=$v ;; NICE) nc=$v ;; COMMIT) commit=$v ;; AFTER) after=$v ;; esac
+        done < "$f.meta"
+    fi
+    [ -f "$f.args" ] && while IFS= read -r a; do args="$args${args:+ }$a"; done < "$f.args"
+    isoEpoch "$start"; se=$EP; isoEpoch "$att"; ae=$EP; isoEpoch "$last"; le=$EP
+    el=; r=0
+    if [ -n "$se" ] && [ "$st" != QUEUED ]; then
+        if [ "$st" = RUNNING ]; then el=$((NOW - se)); r=1; elif [ -n "$le" ]; then el=$((le - se)); fi
+    fi
+    printf '{"label":%s,"state":%s,"mode":%s,"commit":%s,"after":%s,"src":%s,"jobs":%s,"nice":%s,"args":%s,"start":%s,"attempt":%s,"tests_total":%s,"elapsed_s":%s,' \
+        "$(js "$l")" "$(js "$st")" "$(jsn "$mode")" "$(jsn "$commit")" "$(jsn "$after")" "$(jsn "$src")" "$(jn "$jobs")" "$(jn "$nc")" \
+        "$(jsn "$args")" "$(jsn "$start")" "$(jsn "$att")" "$(jn "$total")" "$(jn "$el")"
+    # one pass over the result lines only (grep first, so a large log stays fast)
+    grep -E 'Test +#[0-9]+: |^=== crun' "$f.log" 2>/dev/null |
+    J_NOW=$NOW J_ATT=${ae:-$se} J_TOTAL=$total J_RUNNING=$r awk '
+        function esc(s,   o, i, c) {
+            o = ""
+            for (i = 1; i <= length(s); i++) {
+                c = substr(s, i, 1)
+                if (c == "\\" || c == "\"") o = o "\\" c; else if (c == "\t") o = o " "; else if (c >= " ") o = o c
+            }
+            return "\"" o "\""
+        }
+        /^=== crun attempt/ { na = 0; next }
+        /^=== crun: test command exit/ {
+            rc = $NF; nd++; na++; last = $0
+            if (rc == 0) np++; else { fl = fl (nf ? "," : "") esc("test command (exit " rc ")"); nf++ }
+            next
+        }
+        /^===/ { next }
+        /Not Run/ { next }
+        {
+            if ($0 ~ /\*\*\*/) { n = $0; sub(/.*Test +#[0-9]+: /, "", n); sub(/ .*/, "", n); fl = fl (nf ? "," : "") esc(n); nf++ }
+            else if ($0 ~ / Passed /) np++
+            else next
+            nd++; na++; last = $0
+        }
+        END {
+            eta = "null"
+            if (ENVIRON["J_RUNNING"] == 1 && na > 0 && ENVIRON["J_TOTAL"] != "" && ENVIRON["J_ATT"] != "") {
+                rem = ENVIRON["J_TOTAL"] - nd; if (rem < 0) rem = 0
+                eta = int((ENVIRON["J_NOW"] - ENVIRON["J_ATT"]) * rem / na)
+            }
+            sub(/^ +/, "", last)
+            printf "\"tests_done\":%d,\"passed\":%d,\"failed_count\":%d,\"failed\":[%s],\"last_test\":%s,\"eta_s\":%s}",
+                nd, np, nf, fl, (nd ? esc(last) : "null"), eta
+        }'
+}
+json() {
+    set -- $(date -u '+%s %Y-%m-%dT%H:%M:%SZ'); NOW=$1; NOWISO=$2
+    up=; l1=; l5=; l15=; thr=; mt=; ma=
+    if [ -r /proc/uptime ] && [ -r /proc/loadavg ]; then
+        read -r up _ < /proc/uptime; up=${up%%.*}
+        read -r l1 l5 l15 _ < /proc/loadavg
+        thr=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
+        while read -r k v _; do case $k in MemTotal:) mt=$v ;; MemAvailable:) ma=$v ;; esac; done < /proc/meminfo
+    elif command -v sysctl > /dev/null; then   # macOS
+        b=$(sysctl -n kern.boottime | sed 's/.*sec = \([0-9]*\).*/\1/'); up=$((NOW - b))
+        set -- $(sysctl -n vm.loadavg); l1=$2; l5=$3; l15=$4
+        thr=$(sysctl -n hw.ncpu); mt=$(( $(sysctl -n hw.memsize) / 1024 ))
+        pg=$(sysctl -n hw.pagesize 2>/dev/null || echo 4096)
+        ma=$(vm_stat 2>/dev/null | awk -v pg="$pg" '/^Pages (free|inactive|speculative)/ { gsub(/\./, "", $NF); s += $NF } END { if (s) print int(s * pg / 1024) }')
+    fi
+    t=$(cpuTemp 2>/dev/null); tc=
+    case $t in ''|*[!0-9]*) ;; *) tc=$((t / 1000)).$((t % 1000 / 100)) ;; esac
+    printf '{"schema":2,"host":%s,"time":"%s","epoch":%s,"uptime_s":%s,"load":[%s,%s,%s],"cpu_threads":%s,' \
+        "$(js "$(uname -n)")" "$NOWISO" "$NOW" "$(jn "$up")" "$(jn "$l1")" "$(jn "$l5")" "$(jn "$l15")" "$(jn "$thr")"
+    printf '"mem_total_kb":%s,"mem_available_kb":%s,"temp_c":%s,"runs_dir":%s,"runs":[' \
+        "$(jn "$mt")" "$(jn "$ma")" "$(jn "$tc")" "$(js "$RUNS")"
+    sep=; nq=0
+    for s in $(ls -t "$RUNS"/*.status 2>/dev/null | head -20); do
+        l=${s##*/}; l=${l%.status}
+        [ -f "$RUNS/$l.meta" ] || continue
+        printf '%s' "$sep"; jsonRun "$l"; sep=,
+        case $(lastLine "$l") in QUEUED*) nq=$((nq + 1)) ;; esac
+    done
+    printf '],"queued":%s}\n' "$nq"
+}
+
+cmd=${1:-}; [ $# -gt 0 ] && shift
+case "$cmd" in
+start)
+    [ $# -ge 5 ] || die "usage: crun start LABEL SRC BUILD JOBS NICE [test args]"
+    okLabel "$1"; L=$1
+    if [ "$5" = 0 ]; then f=$(liveForeground); [ -n "$f" ] && [ "$f" != "$L" ] && { echo "REFUSED: run '$f' is still active; wait for it or stop it"; exit 1; }; fi
+    COMMIT=${COMMIT:-}; AFTER=
+    prepare "$@"
+    begin "$L" || exit 1
+    echo "started run '$L'"
+    ;;
+submit)
+    [ $# -ge 4 ] || die "usage: crun submit LABEL COMMIT JOBS NICE [test args] < sources.tar"
+    okLabel "$1"; L=$1; COMMIT=$2; J=$3; N=$4; shift 4
+    if [ "$N" = 0 ]; then f=$(liveForeground); [ -n "$f" ] && [ "$f" != "$L" ] && { echo "REFUSED: run '$f' is still active; wait for it or stop it"; exit 1; }; fi
+    [ -f "$RUNS/$L.status" ] && ! isDone "$L" && alive "$L" && die "REFUSED: '$L' is live; stop it first"
+    D=$WORK/$L
+    rm -rf "$D/src.new"; mkdir -p "$D/src.new"
+    tar -xf - -C "$D/src.new" || die "cannot unpack the sources"
+    # git archive stamps every file with the commit time: keep the old time of unchanged files,
+    # so the build of a reused label stays incremental
+    if [ -d "$D/src" ]; then
+        ( cd "$D/src.new" && find . -type f ) | while IFS= read -r f; do
+            [ -f "$D/src/$f" ] && cmp -s "$D/src.new/$f" "$D/src/$f" && touch -r "$D/src/$f" "$D/src.new/$f"
+        done
+    fi
+    rm -rf "$D/src"; mv "$D/src.new" "$D/src"
+    echo "$COMMIT" > "$D/COMMIT"
+    AFTER=
+    prepare "$L" "$D/src" "$D/build" "$J" "$N" "$@"
+    begin "$L" || exit 1
+    echo "started run '$L' (commit $COMMIT) in $D"
+    ;;
+queue)
+    [ $# -ge 6 ] || die "usage: crun queue AFTER LABEL SRC BUILD JOBS NICE [test args]"
+    okLabel "$1"; okLabel "$2"; AFTER=$1; L=$2; shift
+    [ -f "$RUNS/$AFTER.status" ] || die "no run '$AFTER'"
+    COMMIT=${COMMIT:-}
+    prepare "$@"
+    echo "QUEUED $(now) after $AFTER" >> "$RUNS/$L.status"
+    launch _queue "$L"; sleep 1
+    echo "queued run '$L': starts when '$AFTER' is done"
+    ;;
+resume)
+    [ $# -ge 1 ] || die "usage: crun resume LABEL"
+    L=$1; okLabel "$L"; [ -f "$RUNS/$L.meta" ] || die "no run '$L'"
+    isDone "$L" && die "'$L' is finished: $(state "$L")"
+    alive "$L" && die "'$L' is live"
+    case $(lastLine "$L") in QUEUED*) launch _queue "$L"; sleep 1; echo "re-queued run '$L'"; exit 0 ;; esac
+    if [ "$(metaGet "$L" NICE)" = 0 ]; then
+        f=$(liveForeground); [ -n "$f" ] && die "REFUSED: run '$f' is active"
+        preemptBackground
+    else
+        [ -n "$(liveForeground)" ] && die "REFUSED: a foreground run is active; '$L' resumes when it ends"
+    fi
+    echo "resumed $(now)" >> "$RUNS/$L.status"
+    launch _run "$L"; sleep 1; echo "resumed run '$L'"
+    ;;
+boot)
+    # queue waiters, then foreground runs, then background runs if no foreground run is live
+    for pass in q fg bg; do
+        for l in $(labels); do
+            isDone "$l" && continue; alive "$l" && continue
+            n=$(metaGet "$l" NICE)
+            case $(lastLine "$l") in QUEUED*) [ $pass = q ] && sh "$ME" resume "$l"; continue ;; esac
+            if [ $pass = fg ] && [ "$n" = 0 ]; then sh "$ME" resume "$l"; fi
+            if [ $pass = bg ] && [ "$n" != 0 ] && [ -z "$(liveForeground)" ]; then sh "$ME" resume "$l"; fi
+        done
+    done
+    ;;
+stop)
+    L=${1:-$(liveForeground)}; [ -n "$L" ] || die "no active run"
+    okLabel "$L"; [ -f "$RUNS/$L.status" ] || die "no run '$L'"
+    alive "$L" && killRun "$L"
+    isDone "$L" || echo "DONE STOPPED $(now)" >> "$RUNS/$L.status"
+    echo "stopped '$L'"
+    ;;
+status)
+    [ $# -ge 1 ] || die "usage: crun status LABEL [N]"
+    L=$1; okLabel "$L"; N=${2:-25}
+    cat "$RUNS/$L.status" 2>/dev/null || die "no run '$L'"
+    st=$(state "$L")
+    case "$st" in DIED) echo "DIED: not running and not finished (resume with: crun resume $L)";; esac
+    echo "--- state: $st"; tail -n "$N" "$RUNS/$L.log" 2>/dev/null
+    ;;
+wait)
+    [ $# -ge 1 ] || die "usage: crun wait LABEL"
+    L=$1; okLabel "$L"; [ -f "$RUNS/$L.status" ] || die "no run '$L'"
+    i=0
+    while [ $i -lt 54 ]; do
+        case $(state "$L") in DONE*|DIED) break;; esac
+        sleep 10; i=$((i + 1))
+    done
+    sh "$ME" status "$L" 25
+    ;;
+active) liveForeground ;;
+list) for l in $(labels); do printf '%-28s %s\n' "$l" "$(state "$l")"; done ;;
+pack)
+    [ $# -ge 1 ] || die "usage: crun pack LABEL"
+    L=$1; okLabel "$L"; [ -f "$RUNS/$L.status" ] || die "no run '$L'"
+    cd "$RUNS" && tar -cf - $(for e in status log build.log meta args build_cmd test_cmd; do [ -f "$L.$e" ] && echo "$L.$e"; done)
+    ;;
+_run) _run "$1" ;;
+_queue) _queue "$1" ;;
+json) json ;;
+*) sed -n '2,31p' "$ME"; exit 2 ;;
+esac

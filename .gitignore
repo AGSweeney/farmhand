@@ -1,0 +1,9 @@
+# monitor build outputs and local configuration
+monitor/build/
+monitor/build-*/
+monitor/dist/
+monitor/hosts.json
+pc-status.json
+# local hosts file and fetched results of the pc/ helpers
+pc/farm-hosts.conf
+farm-results/

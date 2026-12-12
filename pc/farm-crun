@@ -1,0 +1,9 @@
+#!/bin/sh
+# farm-crun HOST SUBCOMMAND [ARGS...]
+#   Runs any crun subcommand on HOST: status LABEL, wait LABEL, stop LABEL, resume LABEL, list,
+#   active, json, queue AFTER LABEL SRC BUILD JOBS NICE ... (see host/crun).
+#   Example: farm-crun host1 wait fix-123
+. "$(cd "$(dirname "$0")" && pwd)/farm-lib.sh"
+[ $# -ge 2 ] || { sed -n '2,5p' "$0"; exit 2; }
+HOST=$1; shift
+remote "$HOST" "$(qargs "$@")" < /dev/null

@@ -1,0 +1,12 @@
+#!/bin/sh
+# farm-fetch HOST LABEL [DEST]
+#   Copies the run's files (LABEL.status, .log, .build.log, .meta, ...) from HOST to
+#   DEST (default ./farm-results/HOST/LABEL) and prints the status file.
+. "$(cd "$(dirname "$0")" && pwd)/farm-lib.sh"
+[ $# -ge 2 ] || { sed -n '2,4p' "$0"; exit 2; }
+HOST=$1; LABEL=$2; DEST=${3:-farm-results/$HOST/$LABEL}
+mkdir -p "$DEST" || exit 2
+remote "$HOST" "pack $(q "$LABEL")" < /dev/null | tar -xf - -C "$DEST" || die "fetch failed"
+cat "$DEST/$LABEL.status"
+echo "--- files in $DEST"
+ls -l "$DEST"

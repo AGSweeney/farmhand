@@ -1,0 +1,4 @@
+# shell scripts must keep LF line endings, also when checked out on Windows
+* text=auto eol=lf
+*.exe binary
+*.png binary

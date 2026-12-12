@@ -1,0 +1,5 @@
+#!/bin/sh
+# OpenRC: /etc/local.d/crun.start - resume unfinished crun runs after a reboot.
+# Install: cp crun.start /etc/local.d/ && chmod +x /etc/local.d/crun.start && rc-update add local default
+# Set the user and the path to crun.
+su builder -s /bin/sh -c "/home/builder/farm/bin/crun boot" > /var/log/crun-boot.log 2>&1 &

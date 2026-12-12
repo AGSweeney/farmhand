@@ -1,0 +1,25 @@
+# crun.conf - next to crun on each host (optional; these are the defaults unless noted).
+# Sourced by sh, so the values are shell assignments.
+
+RUNS=$HOME/farm/runs        # run records: LABEL.status, .log, .build.log, .meta, .pid ...
+WORK=$HOME/farm/work        # crun submit unpacks sources to WORK/LABEL/src, builds in WORK/LABEL/build
+
+# Default build (when BUILD_CMD is empty): CMake configure + build. Extra configure flags for this
+# host, e.g. a compiler-specific warning that is not an error yet:
+CMAKE_ARGS=
+# CMake picks its generator from this variable; Ninja is faster than Makefiles if it is installed.
+#export CMAKE_GENERATOR=Ninja
+
+# How often a queued run (crun queue) checks whether the run it waits for is done, in seconds.
+#QUEUE_POLL_S=30
+
+# BUILD_CMD and TEST_CMD run with sh -c in BUILD; they see $SRC $BUILD $JOBS $LABEL.
+# Empty TEST_CMD = ctest with per-test checkpoints. Any other TEST_CMD is one unit: a resume reruns it.
+# A project can carry its own in SRC/.crun.conf; CRUN_BUILD_CMD / CRUN_TEST_CMD in the environment
+# of crun start/submit/queue override everything for one run.
+#BUILD_CMD='make -C "$SRC" -j"$JOBS"'
+#TEST_CMD='make -C "$SRC" check'
+#BUILD_CMD='cd "$SRC" && cargo build --release --target-dir "$BUILD"'
+#TEST_CMD='cd "$SRC" && cargo test --release --target-dir "$BUILD" -- "$@"'
+#BUILD_CMD='true'
+#TEST_CMD='cd "$SRC" && python3 -m pytest -q "$@"'

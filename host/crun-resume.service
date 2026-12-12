@@ -1,0 +1,18 @@
+# systemd: resume unfinished crun runs after a reboot.
+# Install (as root), after setting User and the path to crun:
+#   cp crun-resume.service /etc/systemd/system/ && systemctl daemon-reload
+#   systemctl enable crun-resume.service
+[Unit]
+Description=Resume unfinished crun build-and-test runs after a reboot
+After=local-fs.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=builder
+ExecStart=/bin/sh /home/builder/farm/bin/crun boot
+RemainAfterExit=yes
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

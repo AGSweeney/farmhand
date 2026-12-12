@@ -1,0 +1,5 @@
+[
+ {"job": "fix-123 verify", "state": "running", "detail": "farm run fix-123 on host1 (commit 1a2b3c4)", "updated": "2026-01-01T12:00:00Z"},
+ {"job": "fuzz sweep", "state": "done", "detail": "seeds 1..5000 on host2, 0 failures", "updated": "2026-01-01T10:30:00Z"},
+ {"job": "release build", "state": "hold", "detail": "waits for fix-123", "updated": "2026-01-01T12:00:00Z"}
+]

@@ -1,0 +1,7 @@
+# farm-hosts.conf - the farm's hosts, for farm-send / farm-status / farm-fetch / farm-crun.
+# Copy to farm-hosts.conf (next to the scripts, not tracked by git) or point $FARM_HOSTS at it.
+# NAME   SSH_TARGET (alias or user@address)   CRUN_PATH (no spaces; ~ is the remote home)   [WRAPPER...]
+host1    builder@192.0.2.10                   ~/farm/bin/crun
+host2    host2                                ~/farm/bin/crun
+# a host where the runs belong to another user than the ssh login:
+#host3   admin@192.0.2.12                     /opt/farm/bin/crun   su builder -s /bin/sh -c
