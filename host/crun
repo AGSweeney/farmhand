@@ -419,7 +419,30 @@ json() {
         printf '%s' "$sep"; jsonRun "$l"; sep=,
         case $(lastLine "$l") in QUEUED*) nq=$((nq + 1)) ;; esac
     done
-    printf '],"queued":%s}\n' "$nq"
+    # untracked work: busy processes that are not part of a live run (an agent building or testing
+    # over ssh outside crun, say); ps's %CPU is the average over each process's life
+    roots=
+    for pf in "$RUNS"/*.pid; do
+        [ -f "$pf" ] || continue
+        l=${pf##*/}; l=${l%.pid}; alive "$l" && roots="$roots $(cut -d' ' -f1 "$pf")"
+    done
+    uj=$(ps -eo pid=,ppid=,pcpu=,comm= 2>/dev/null | awk -v roots="$roots" -v me=$$ '
+        { pid[NR] = $1; par[$1] = $2; cpu[$1] = $3; c = $4; for (i = 5; i <= NF; i++) c = c " " $i
+          sub(/.*\//, "", c); gsub(/["\\]/, "", c); name[$1] = c }
+        END {
+            n = split(roots, r, " "); for (i = 1; i <= n; i++) tracked[r[i]] = 1
+            k = 0; out = ""
+            for (i = 1; i <= NR && k < 8; i++) {
+                p = pid[i]
+                if (cpu[p] + 0 < 50 || p == me || name[p] == "ps" || name[p] == "awk") continue
+                q = p; t = 0; d = 0
+                while (q != "" && q + 0 > 1 && d < 64) { if (q in tracked) { t = 1; break }; q = par[q]; d++ }
+                if (t) continue
+                out = out (k++ ? "," : "") sprintf("{\"pid\":%d,\"cpu\":%.0f,\"cmd\":\"%s\"}", p, cpu[p], name[p])
+            }
+            printf "%s", out
+        }')
+    printf '],"queued":%s,"untracked":[%s]}\n' "$nq" "$uj"
 }
 
 cmd=${1:-}; [ $# -gt 0 ] && shift

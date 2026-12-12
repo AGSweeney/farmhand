@@ -175,6 +175,11 @@ bool parseCrunJson(const QByteArray &out, HostSnapshot &s, QString *err)
         for (const QJsonValue &f : r["failed"].toArray()) ri.failed << f.toString();
         s.runs << ri;
     }
+    s.untracked.clear();
+    for (const QJsonValue &v : o["untracked"].toArray()) {
+        QJsonObject u = v.toObject();
+        s.untracked << QString("%1 (%2%)").arg(u["cmd"].toString()).arg(jInt(u["cpu"], 0));
+    }
     return true;
 }
 

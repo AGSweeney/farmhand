@@ -60,6 +60,7 @@ struct HostSnapshot {
     double benchSingle = -1, benchMulti = -1, benchCpm = -1;   // crun bench scores; < 0: none
     QString benchTime;
     QVector<RunInfo> runs;
+    QStringList untracked;    // busy processes outside any run, "cmd (cpu%)"
 };
 
 struct Worktree {

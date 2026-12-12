@@ -11,3 +11,5 @@ farm-results/
 host/win/build/
 host/win/build-*/
 host/win/testwork/
+*.orig
+*.rej

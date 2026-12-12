@@ -24,9 +24,12 @@ public:
 protected:
     void changeEvent(QEvent *e) override;
     void closeEvent(QCloseEvent *e) override;
+    bool eventFilter(QObject *obj, QEvent *e) override;
 
 private:
     void refresh();
+    void clearRunSelection();
+    QWidget *detailsPane_ = nullptr;
     void onHostUpdated(int i);
     void onPcUpdated();
     void onRunEvent(const QString &title, const QString &message);

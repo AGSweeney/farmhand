@@ -60,6 +60,7 @@ static int printOnce(Farm &farm)
             out(QString("   bench: 1-core %1, all-core %2, %3 compiles/min (%4)")
                     .arg(s.benchSingle, 0, 'f', 0).arg(s.benchMulti, 0, 'f', 0)
                     .arg(s.benchCpm > 0 ? QString::number(s.benchCpm, 'f', 0) : QString("-"), s.benchTime.left(10)));
+        if (!s.untracked.isEmpty()) out("   busy outside any run: " + s.untracked.join(", "));
         for (const RunInfo &r : s.runs) {
             out(QString("   %1 %2 %3/%4 passed %5 failed %6%7 elapsed %8%9  %10%11")
                     .arg(r.label, -22).arg(r.state, -13)

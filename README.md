@@ -47,6 +47,10 @@ a few shell helpers on the PC that talk to it over ssh, and a read-only Qt monit
 | `test/selftest-win.ps1` | Local self-test of `crun.exe` and of the PC helpers against a Windows host (no ssh server needed) |
 | `AGENTS.md`, `CLAUDE.md` | Setup and operating instructions for a coding agent |
 
+![FarmMonitor watching five hosts and the PC](docs/monitor.png)
+
+*FarmMonitor: one card per host (load, memory, temperature, runs with progress and failures), the PC's own resources, worktrees and job table.*
+
 ## Quick start
 
 On each host (needs only `sh`, `tar` and your toolchain, e.g. `cmake ninja g++`; no git):

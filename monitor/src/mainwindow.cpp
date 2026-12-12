@@ -11,6 +11,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -272,6 +273,11 @@ public:
         else if (rows == 0 && s.everOk) e = "no runs";
         if (hidden > 0) e += QString(e.isEmpty() ? "" : "; ") + QString("%1 older finished run%2 hidden (tick All runs)")
                                                                       .arg(hidden).arg(hidden > 1 ? "s" : "");
+        empty_->setTextFormat(Qt::RichText);
+        e = e.toHtmlEscaped();
+        if (!s.untracked.isEmpty())   // work started outside crun (crun json "untracked")
+            e += QString(e.isEmpty() ? "" : "<br>") + "<span style='color:#e0a030'>Busy outside any run: <b>" +
+                 s.untracked.join(", ").toHtmlEscaped() + "</b></span>";
         empty_->setText(e);
         empty_->setVisible(!e.isEmpty());
     }
@@ -430,6 +436,7 @@ MainWindow::MainWindow(Farm *farm, const QString &configWarning, QWidget *parent
 
     // right: run details
     auto *right = new QWidget;
+    detailsPane_ = right;
     auto *rv = new QVBoxLayout(right);
     detTitle_ = new QLabel("Click a run for details");
     QFont tf = detTitle_->font();
@@ -439,16 +446,30 @@ MainWindow::MainWindow(Farm *farm, const QString &configWarning, QWidget *parent
     rv->addWidget(detTitle_);
     detInfo_ = new QTextBrowser;
     detInfo_->setMinimumHeight(160);
-    rv->addWidget(detInfo_, 2);
-    logBtn_ = new QPushButton("Show log tail");
-    logBtn_->setEnabled(false);
-    connect(logBtn_, &QPushButton::clicked, this, &MainWindow::fetchLog);
-    rv->addWidget(logBtn_);
     log_ = new QPlainTextEdit;
     log_->setReadOnly(true);
     log_->setLineWrapMode(QPlainTextEdit::NoWrap);
     log_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    rv->addWidget(log_, 5);
+    log_->hide();   // shown by "Show log tail"; until then the details get the whole pane
+    // details over log, with a handle between them to share the height
+    auto *detSplit = new QSplitter(Qt::Vertical);
+    detSplit->addWidget(detInfo_);
+    detSplit->addWidget(log_);
+    detSplit->setChildrenCollapsible(false);
+    detSplit->setStretchFactor(0, 1);
+    detSplit->setStretchFactor(1, 2);
+    rv->addWidget(detSplit, 1);
+    logBtn_ = new QPushButton("Show log tail");
+    logBtn_->setEnabled(false);
+    connect(logBtn_, &QPushButton::clicked, this, [this] {
+        if (log_->isVisible()) {   // an open log: the button hides it
+            log_->hide();
+            logBtn_->setText("Show log tail");
+        } else {
+            fetchLog();
+        }
+    });
+    rv->addWidget(logBtn_);
 
     auto *split = new QSplitter(Qt::Horizontal);
     split->addWidget(scroll);
@@ -523,6 +544,37 @@ MainWindow::MainWindow(Farm *farm, const QString &configWarning, QWidget *parent
     for (int i = 0; i < cards_.size(); ++i) onHostUpdated(i);
     QTimer::singleShot(0, this, &MainWindow::refresh);
     tickTimer_->start();
+    qApp->installEventFilter(this);   // a click away from the runs clears the selection
+}
+
+bool MainWindow::eventFilter(QObject *obj, QEvent *e)
+{
+    if (e->type() != QEvent::MouseButtonPress || selHost_ < 0) return false;
+    auto *w = qobject_cast<QWidget *>(obj);
+    if (!w || w->window() != this) return false;
+    // clicks in the details pane, the toolbar or the status bar keep the selection
+    for (QWidget *p = w; p; p = p->parentWidget())
+        if (p == detailsPane_ || qobject_cast<QToolBar *>(p) || qobject_cast<QStatusBar *>(p)) return false;
+    // a click on a run row selects it as usual; on a tree's empty space it clears
+    if (auto *tree = qobject_cast<QTreeWidget *>(w->parentWidget()); tree && w == tree->viewport()) {
+        auto *me = static_cast<QMouseEvent *>(e);
+        if (tree->itemAt(me->position().toPoint())) return false;
+    }
+    clearRunSelection();
+    return false;
+}
+
+void MainWindow::clearRunSelection()
+{
+    selHost_ = -1;
+    selLabel_.clear();
+    for (HostCard *c : cards_) c->clearSelection();
+    detTitle_->setText("Click a run for details");
+    detInfo_->clear();
+    log_->clear();
+    log_->hide();
+    logBtn_->setText("Show log tail");
+    logBtn_->setEnabled(false);
 }
 
 void MainWindow::refresh()
@@ -582,7 +634,11 @@ void MainWindow::onPcUpdated()
 
 void MainWindow::selectRun(int host, const QString &label)
 {
-    if (host != selHost_ || label != selLabel_) log_->clear();
+    if (host != selHost_ || label != selLabel_) {
+        log_->clear();
+        log_->hide();
+        logBtn_->setText("Show log tail");
+    }
     selHost_ = host;
     selLabel_ = label;
     for (int i = 0; i < cards_.size(); ++i)
@@ -681,6 +737,8 @@ void MainWindow::fetchLog()
     Job *j = farm_->fetchLogTail(selHost_, selLabel_);
     if (!j) {
         log_->setPlainText("No log for this run.");
+        log_->show();
+        logBtn_->setText("Hide log");
         return;
     }
     logBtn_->setEnabled(false);
@@ -688,9 +746,13 @@ void MainWindow::fetchLog()
     int host = selHost_;
     QString label = selLabel_;
     connect(j, &Job::done, this, [this, host, label](bool ok, const QByteArray &out, const QString &err) {
-        logBtn_->setText("Show log tail");
         logBtn_->setEnabled(true);
-        if (host != selHost_ || label != selLabel_) return;   // the user moved on
+        if (host != selHost_ || label != selLabel_) {   // the user moved on
+            logBtn_->setText("Show log tail");
+            return;
+        }
+        logBtn_->setText("Hide log");
+        log_->show();
         log_->setPlainText(ok ? QString::fromUtf8(out) : "Failed: " + err + "\n" + QString::fromUtf8(out));
         log_->verticalScrollBar()->setValue(log_->verticalScrollBar()->maximum());
     });

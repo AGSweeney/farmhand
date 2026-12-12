@@ -132,6 +132,10 @@ See `pc-status.example.json`.
   figure: time per finished test times the tests left); commit (or source dir); test args.
 - **Details**: click a run. **Show log tail** fetches the status file and the last 200 log lines.
   The **Details** toolbar button (F9) hides or shows the pane; it can also be dragged shut. The choice is kept.
+  The log stays hidden until **Show log tail**; the button then reads **Hide log**, and a handle between
+  the details and the log shares the height. A click away from the runs clears the selection.
+- **Busy outside any run**: `crun json` lists busy processes that belong to no run (`untracked`, for
+  example an agent compiling over ssh outside crun); the host card shows them in amber.
 - **Purge...**: archives finished runs on every host, either those that finished more than `recent_hours`
   ago or all finished runs. The run files move to `RUNS/archive/` on the host; nothing is deleted and
   running or queued runs are never touched. Move the files back to restore a run.
