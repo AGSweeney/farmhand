@@ -33,6 +33,7 @@ private:
     void selectRun(int host, const QString &label);
     void showDetails();
     void fetchLog();
+    void purgeRuns();
     void updateTray();
     void tick();
     void showFromTray();

@@ -25,6 +25,7 @@ struct AppConfig {
     int intervalS = 60;
     QString sshExe;       // empty: automatic
     int recentHours = 24;
+    double pcMinClockGHz = 0;   // > 0: the PC clock shows red below this (e.g. a turbo floor you want kept)
     QStringList pcRepos;  // git repositories whose worktrees the PC section lists
     QString pcStatusFile;
     QVector<HostConfig> hosts;
@@ -105,6 +106,8 @@ public:
     void pollAll();
     // Last 200 lines of LABEL.log and its FAIL lines; emits through the returned job.
     Job *fetchLogTail(int host, const QString &label);
+    // move finished runs' files to RUNS/archive on the host (never a run that is not DONE)
+    Job *archiveRuns(int host, const QStringList &labels);
     QStringList sshArgs(const HostConfig &h, const QString &remote) const;
 
 signals:

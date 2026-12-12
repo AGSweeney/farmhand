@@ -13,8 +13,13 @@ add_executable(FarmMonitor WIN32
     src/farm.cpp
     src/mainwindow.h
     src/mainwindow.cpp
+    src/pcstats.h
+    src/pcstats.cpp
 )
 target_link_libraries(FarmMonitor PRIVATE Qt6::Widgets)
+if(WIN32)
+    target_link_libraries(FarmMonitor PRIVATE pdh)
+endif()
 if(MINGW)
     target_link_options(FarmMonitor PRIVATE -static-libgcc -static-libstdc++)
 endif()

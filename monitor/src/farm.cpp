@@ -32,6 +32,7 @@ QJsonObject AppConfig::defaults()
     o["interval_s"] = 60;
     o["ssh_exe"] = "";
     o["recent_hours"] = 24;
+    o["pc_min_clock_ghz"] = 0;
     o["pc_repos"] = QJsonArray();
     o["pc_status_file"] = "";
     o["hosts"] = QJsonArray{   // examples: edit them
@@ -65,6 +66,7 @@ AppConfig AppConfig::load(const QString &path, QString *warning)
     c.intervalS = qBound(15, o["interval_s"].toInt(60), 600);
     c.sshExe = o["ssh_exe"].toString();
     c.recentHours = o["recent_hours"].toInt(24);
+    c.pcMinClockGHz = o["pc_min_clock_ghz"].toDouble(0);
     if (o["pc_repos"].isArray()) {
         for (const QJsonValue &v : o["pc_repos"].toArray())
             if (!v.toString().isEmpty()) c.pcRepos << v.toString();
@@ -403,6 +405,21 @@ Job *Farm::fetchLogTail(int i, const QString &label)
     QString remote = QString("f='%1'; echo \"======== $f.status\"; cat \"$f.status\" 2>/dev/null; "
                              "echo; echo \"======== $f.log (last 200 lines)\"; "
                              "if [ -r \"$f.log\" ]; then tail -n 200 \"$f.log\"; else echo '(no test log yet)'; fi").arg(f);
+    return Job::run(ssh_, sshArgs(cfg_.hosts[i], remote), 60000, this);
+}
+
+Job *Farm::archiveRuns(int i, const QStringList &labels)
+{
+    const HostSnapshot &s = hosts_[i];
+    static const QRegularExpression okLabel("^[A-Za-z0-9_.-]+$");
+    if (s.runsDir.isEmpty() || s.runsDir.contains('\'') || labels.isEmpty()) return nullptr;
+    for (const QString &l : labels)
+        if (!okLabel.match(l).hasMatch()) return nullptr;
+    QString remote = QString("d='%1'; mkdir -p \"$d/archive\" || exit 1; n=0; for l in %2; do "
+                             "tail -n 1 \"$d/$l.status\" 2>/dev/null | grep -q '^DONE' || continue; "
+                             "for e in all args build.log build_cmd fin log meta pid status test_cmd; do "
+                             "[ -e \"$d/$l.$e\" ] && mv -f \"$d/$l.$e\" \"$d/archive/\"; done; n=$((n+1)); done; "
+                             "echo \"archived $n\"").arg(s.runsDir, labels.join(' '));
     return Job::run(ssh_, sshArgs(cfg_.hosts[i], remote), 60000, this);
 }
 

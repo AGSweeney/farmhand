@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "pcstats.h"
 
 #include <QAction>
 #include <QApplication>
@@ -10,6 +11,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -17,6 +19,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
+#include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStyledItemDelegate>
@@ -303,6 +306,9 @@ MainWindow::MainWindow(Farm *farm, const QString &configWarning, QWidget *parent
     allRuns_ = new QCheckBox("All runs");
     allRuns_->setToolTip(QString("Also show finished runs older than %1 h").arg(farm_->config().recentHours));
     tb->addWidget(allRuns_);
+    QAction *purge = tb->addAction("Purge...");
+    purge->setToolTip("Archive finished runs on the hosts (moved to runs/archive, not deleted)");
+    connect(purge, &QAction::triggered, this, &MainWindow::purgeRuns);
     tb->addSeparator();
     next_ = new QLabel;
     tb->addWidget(next_);
@@ -342,6 +348,33 @@ MainWindow::MainWindow(Farm *farm, const QString &configWarning, QWidget *parent
     f.setBold(true);
     pcTitle->setFont(f);
     pv->addWidget(pcTitle);
+    // this PC's resources, sampled every 2 s
+    auto *pcRes = new QLabel("sampling...");
+    pcRes->setTextFormat(Qt::RichText);
+    pv->addWidget(pcRes);
+    auto *sampler = new PcSampler;
+    auto *pcTimer = new QTimer(this);
+    connect(this, &QObject::destroyed, [sampler] { delete sampler; });
+    const double minGHz = farm_->config().pcMinClockGHz;
+    connect(pcTimer, &QTimer::timeout, this, [sampler, pcRes, minGHz] {
+        const PcStats s = sampler->sample();
+        if (!s.ok) { pcRes->setText("resources: not available on this system"); return; }
+        auto num = [](double v, int prec) { return v < 0 ? QString("n/a") : QString::number(v, 'f', prec); };
+        const qint64 d = s.uptimeS / 86400, h = s.uptimeS % 86400 / 3600, mi = s.uptimeS % 3600 / 60;
+        const QString clock = s.clockMHz < 0 ? QString("n/a")
+            : QString("<span style='color:%1'>%2 GHz</span>").arg(minGHz <= 0 ? "inherit" : s.clockMHz < minGHz * 1000 ? "#ff5a5a" : "#5ad15a")
+                  .arg(s.clockMHz / 1000.0, 0, 'f', 2);
+        pcRes->setText(QString("CPU <b>%1 %</b> of %2 threads (about %3 busy) &nbsp;|&nbsp; clock %4 "
+                               "(base %5 GHz) &nbsp;|&nbsp; memory %6 of %7 GB free "
+                               "&nbsp;|&nbsp; temp %8 &deg;C <span style='color:#8a8a8a'>(ACPI zone)</span> "
+                               "&nbsp;|&nbsp; up %9d %10h %11m")
+                           .arg(num(s.cpuPercent, 0)).arg(s.threads)
+                           .arg(s.cpuPercent < 0 ? QString("?") : QString::number(s.cpuPercent * s.threads / 100.0, 'f', 1))
+                           .arg(clock).arg(num(s.baseMHz / 1000.0, 2))
+                           .arg(num(s.memAvailGB, 1)).arg(num(s.memTotalGB, 1)).arg(num(s.tempC, 0))
+                           .arg(d).arg(h).arg(mi));
+    });
+    pcTimer->start(2000);
     auto *ph = new QHBoxLayout;
     auto *wtW = new QWidget, *jobW = new QWidget;
     auto *wtBox = new QVBoxLayout(wtW);
@@ -418,7 +451,28 @@ MainWindow::MainWindow(Farm *farm, const QString &configWarning, QWidget *parent
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 1);
     split->setSizes({1050, 450});
+    split->setCollapsible(0, false);
     setCentralWidget(split);
+
+    // the details pane can be hidden (toolbar button or F9) or dragged shut; the choice is kept
+    QAction *details = new QAction("Details", this);
+    details->setCheckable(true);
+    details->setShortcut(Qt::Key_F9);
+    details->setToolTip("Show or hide the run details pane (F9)");
+    QSettings settings("farmhand", "FarmMonitor");
+    const bool shown = settings.value("detailsShown", true).toBool();
+    details->setChecked(shown);
+    right->setVisible(shown);
+    connect(details, &QAction::toggled, this, [right, split](bool on) {
+        right->setVisible(on);
+        if (on && split->sizes().value(1) == 0) split->setSizes({split->width() * 3 / 4, split->width() / 4});
+        QSettings("farmhand", "FarmMonitor").setValue("detailsShown", on);
+    });
+    connect(split, &QSplitter::splitterMoved, this, [split, details] {
+        const bool open = split->sizes().value(1) > 0;
+        if (details->isChecked() != open) details->setChecked(open);
+    });
+    tb->insertAction(tb->actions().value(1), details);
 
     // polling
     pollTimer_ = new QTimer(this);
@@ -572,6 +626,48 @@ void MainWindow::showDetails()
     }
     detInfo_->setHtml(h);
     logBtn_->setEnabled(!s.runsDir.isEmpty() && r->state != "QUEUED");
+}
+
+void MainWindow::purgeRuns()
+{
+    QMessageBox box(this);
+    box.setWindowTitle("Purge runs");
+    box.setIcon(QMessageBox::Question);
+    const int hrs = farm_->config().recentHours;
+    box.setText(QString("Archive finished runs on all hosts?\n\nTheir files move to runs/archive on each host "
+                        "(nothing is deleted). Running and queued runs are never touched."));
+    QPushButton *old = box.addButton(QString("Finished over %1 h ago").arg(hrs), QMessageBox::AcceptRole);
+    QPushButton *all = box.addButton("All finished", QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != old && box.clickedButton() != all) return;
+    const bool onlyOld = box.clickedButton() == old;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    int total = 0;
+    for (int i = 0; i < farm_->hostCount(); ++i) {
+        const HostSnapshot &s = farm_->host(i);
+        if (!s.everOk) continue;
+        QStringList labels;
+        for (const RunInfo &r : s.runs) {
+            if (!r.state.startsWith("DONE")) continue;
+            if (onlyOld) {
+                QDateTime st = QDateTime::fromString(r.start, Qt::ISODate);
+                if (!st.isValid() || st.addSecs(qMax<qint64>(0, r.elapsedS)).secsTo(now) <= qint64(hrs) * 3600) continue;
+            }
+            labels << r.label;
+        }
+        if (labels.isEmpty()) continue;
+        total += int(labels.size());
+        Job *j = farm_->archiveRuns(i, labels);
+        if (!j) continue;
+        const QString name = s.name;
+        connect(j, &Job::done, this, [this, name](bool ok, const QByteArray &out, const QString &err) {
+            statusBar()->showMessage(name + ": " + QString::fromUtf8(out).trimmed() + (ok ? QString() : "  (" + err + ")"),
+                                     10000);
+            farm_->pollAll();
+        });
+    }
+    if (total == 0) statusBar()->showMessage("No finished runs to archive", 6000);
 }
 
 void MainWindow::fetchLog()

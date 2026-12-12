@@ -76,6 +76,7 @@ Written with example entries next to the program on the first start; edit it and
     "interval_s": 60,
     "ssh_exe": "",
     "recent_hours": 24,
+    "pc_min_clock_ghz": 0,
     "pc_repos": ["C:/src/myproject"],
     "pc_status_file": "C:/src/farm-status/pc-status.json",
     "hosts": [
@@ -91,6 +92,7 @@ Written with example entries next to the program on the first start; edit it and
 | `interval_s` | Poll interval, 15 to 600 s (also set from the toolbar) |
 | `ssh_exe` | ssh program; empty = Windows OpenSSH, else Git's ssh, else `ssh` on the PATH |
 | `recent_hours` | Finished runs that ended longer ago are hidden unless **All runs** is ticked |
+| `pc_min_clock_ghz` | Optional. If above 0, the PC's effective clock shows red below it (for a rule such as "keep the turbo clock above 3.5 GHz while the farm uses this PC") |
 | `pc_repos` | Git repositories whose worktrees (branch, HEAD, changed files) the PC section lists; empty = none |
 | `pc_status_file` | Optional job table (below); empty = none. The PC section is hidden if both are empty |
 | `hosts[].name` | Card title |
@@ -126,6 +128,13 @@ See `pc-status.example.json`.
   tests with a result against the total; failed tests; elapsed; estimated time left (a rough
   figure: time per finished test times the tests left); commit (or source dir); test args.
 - **Details**: click a run. **Show log tail** fetches the status file and the last 200 log lines.
+  The **Details** toolbar button (F9) hides or shows the pane; it can also be dragged shut. The choice is kept.
+- **Purge...**: archives finished runs on every host, either those that finished more than `recent_hours`
+  ago or all finished runs. The run files move to `RUNS/archive/` on the host; nothing is deleted and
+  running or queued runs are never touched. Move the files back to restore a run.
+- **PC resources** (Windows): the PC card shows CPU use (and about how many threads are busy), the
+  effective clock as Task Manager computes it, free memory, the ACPI thermal-zone temperature (not the
+  core sensor: Windows exposes core temperatures only through a kernel driver) and uptime, every 2 s.
 - **Tray icon**: red if a non-optional host does not answer, amber if a running run has failed
   tests, blue while runs are running, green when idle. The first poll after a start only records
   the state, so restarting the monitor does not repeat old notifications.
