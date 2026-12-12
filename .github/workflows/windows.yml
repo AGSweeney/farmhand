@@ -1,0 +1,43 @@
+# Builds crun.exe (the Windows farm host runner) with MSVC; on a tag v*, attaches it and its
+# SHA256SUMS to the GitHub release of that tag (unless that release already has them).
+name: windows
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  crun:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (MSVC, static runtime)
+        shell: pwsh
+        run: |
+          cmake -S host/win -B build -G "Visual Studio 17 2022" -A x64 -DCRUN_TEST_TOOLS=OFF
+          cmake --build build --config Release --parallel 2
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item build/Release/crun.exe dist/
+          dist/crun.exe --version
+          Push-Location dist
+          (Get-FileHash -Algorithm SHA256 crun.exe).Hash.ToLower() + "  crun.exe" | Out-File -Encoding ascii SHA256SUMS
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crun-windows-x64
+          path: dist/*
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:GITHUB_REF_NAME 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $env:GITHUB_REF_NAME --title $env:GITHUB_REF_NAME --notes "crun.exe for Windows hosts" }
+          # an asset uploaded by hand already (e.g. a MinGW build) is kept, not replaced
+          gh release upload $env:GITHUB_REF_NAME dist/crun.exe dist/SHA256SUMS
+          if ($LASTEXITCODE -ne 0) { Write-Output "assets already attached; not replaced" }
+          exit 0
