@@ -58,7 +58,8 @@ isDone() { grep -q '^DONE' "$RUNS/$1.status" 2>/dev/null; }
 alive() {
     [ -f "$RUNS/$1.pid" ] || return 1
     set -- $(cat "$RUNS/$1.pid") "" ""
-    [ "$2" = "$BOOT" ] && kill -0 "$1" 2>/dev/null
+    # kill -0 fails with EPERM for another user's process; /proc or ps still see it
+    [ "$2" = "$BOOT" ] && { kill -0 "$1" 2>/dev/null || [ -d "/proc/$1" ] || ps -p "$1" >/dev/null 2>&1; }
 }
 state() {
     if isDone "$1"; then grep '^DONE' "$RUNS/$1.status" | tail -1; return; fi
