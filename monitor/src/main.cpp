@@ -69,7 +69,7 @@ static int printOnce(Farm &farm)
                     .arg(r.failed.isEmpty() ? QString() : " [" + r.failed.join(',') + "]")
                     .arg(fmtDuration(r.elapsedS))
                     .arg(r.etaS >= 0 ? ", left ~" + fmtDuration(r.etaS) : QString())
-                    .arg(r.commit.isEmpty() ? r.src : "commit " + r.commit.left(12))
+                    .arg(r.commit.isEmpty() ? r.src : "commit " + shortCommit(r.commit))
                     .arg(r.after.isEmpty() ? QString() : " after " + r.after));
         }
     }

@@ -78,6 +78,7 @@ struct PcJob {
 bool parseCrunJson(const QByteArray &out, HostSnapshot &s, QString *err);
 bool parseBasic(const QByteArray &out, HostSnapshot &s, QString *err);
 QString fmtDuration(qint64 s);
+QString shortCommit(const QString &commit);   // 12 characters, "+dirty" kept (farm-send -w)
 QString stateColor(const QString &state);   // #rrggbb for a run state
 
 // One ssh (or local) command with a hard timeout. Emits done() exactly once, then deletes itself.

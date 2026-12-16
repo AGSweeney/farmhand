@@ -148,6 +148,25 @@ s=$(waitState send1); [ "$s" = "DONE PASSED" ] && ok "same label sent again: $s"
 [ -f "$T/work/send1/src/other.txt" ] && [ ! "$T/work/send1/src/hello.txt" -nt "$T/marker" ] &&
     ok "unchanged file keeps its old time (incremental build)" || bad "unchanged file got a new time"
 
+# farm-send -w: the working tree (an uncommitted edit and an untracked file) is what runs
+(cd "$R" && echo changed > hello.txt && echo new > untracked.txt && $SH "$ROOT/pc/farm-send" -w -j 1 local send2) > /dev/null || bad "farm-send -w"
+s=$(waitState send2); [ "$s" = "DONE PASSED" ] && ok "farm-send -w run: $s" || bad "farm-send -w run: $s"
+[ "$(cat "$T/work/send2/src/hello.txt" 2>/dev/null)" = changed ] && [ -f "$T/work/send2/src/untracked.txt" ] &&
+    ok "farm-send -w sends uncommitted edits and untracked files" || bad "farm-send -w content"
+c=$(cd "$R" && git rev-parse HEAD)
+grep -q "COMMIT=$c+dirty" "$T/runs/send2.meta" && ok "farm-send -w records the commit as +dirty" || bad "+dirty not recorded"
+(cd "$R" && git checkout -q -- hello.txt && rm -f untracked.txt)
+
+# farm-free: free with no live foreground run; not free (exit 1) while one is live
+[ "$($SH "$ROOT/pc/farm-free")" = local ] && ok "farm-free lists a free host" || bad "farm-free (idle)"
+CRUN_BUILD_CMD=true CRUN_TEST_CMD='sleep 20' $CRUN start free-busy "$T/gen" "$T/gen/fb" 1 0 > /dev/null
+out=$($SH "$ROOT/pc/farm-free"); rc=$?
+[ -z "$out" ] && [ $rc = 1 ] && ok "farm-free: busy host not listed, exit 1" || bad "farm-free (busy): '$out' rc $rc"
+$SH "$ROOT/pc/farm-free" -a | grep -q 'local .*free-busy' && ok "farm-free -a names the live run" || bad "farm-free -a"
+$CRUN stop free-busy > /dev/null
+printf 'gone  nosuchhost.invalid  /x/crun\n' >> "$T/hosts.conf"
+FARM_SSH=ssh $SH "$ROOT/pc/farm-free" -a gone | grep -q 'gone .*unreachable' && ok "farm-free -a: unreachable host" || bad "farm-free unreachable"
+
 echo "== bench"
 if command -v "${CC:-cc}" > /dev/null && ! uname | grep -qi 'mingw\|msys\|cygwin'; then
     CRUN_BUILD_CMD=true CRUN_TEST_CMD='sleep 5' $CRUN start bench-busy "$T/gen" "$T/gen/b" 1 10 > /dev/null

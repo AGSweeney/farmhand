@@ -7,9 +7,10 @@ read it before setting up or operating the farm. The essentials:
   Measure each host (threads, RAM, disk, compiler, C library), set up key-based ssh, install
   `host/crun` (+ `crun.conf`, + a boot hook) on each, register the hosts in `pc/farm-hosts.conf`
   and the monitor's `hosts.json`, smoke-run on every host, build the monitor.
-- **Commit before you dispatch.** `pc/farm-send HOST LABEL` sends a commit, never the working tree.
+- **Commit before you dispatch.** `pc/farm-send HOST LABEL` sends a commit. Only when you may not
+  commit yet, `pc/farm-send -w` sends the working tree (recorded as `<commit>+dirty`).
   Report results with the commit id.
-- **Use the tools**, not ad-hoc ssh: `pc/farm-send`, `pc/farm-status [-j]`, `pc/farm-crun HOST
+- **Use the tools**, not ad-hoc ssh: `pc/farm-send`, `pc/farm-free [-a]`, `pc/farm-status [-j]`, `pc/farm-crun HOST
   status|wait|stop|resume|queue ...`, `pc/farm-fetch`.
 - **Rank hosts with `crun bench`** (once per idle host at setup, never while it runs work); choose
   by those scores: 1-core for short checks, all-core / compiles per minute for builds and suites.

@@ -16,8 +16,10 @@ a few shell helpers on the PC that talk to it over ssh, and a read-only Qt monit
 ## The idea
 
 - **Every run is tied to a commit.** `farm-send` ships the tracked files of a commit (`git
-  archive`), never a dirty tree, and the run records the commit id. A result without a commit
-  cannot be reproduced. Commit first (a `wip/` branch is fine), then send.
+  archive`), and the run records the commit id. A result without a commit cannot be reproduced.
+  Commit first (a `wip/` branch is fine), then send. Where an agent must test before it may commit,
+  `farm-send -w` ships the working tree and records the commit as `<id>+dirty`, so the result is
+  marked as not reproducible from the commit alone.
 - **Runs are checkpointed and resumable.** With ctest, a test that has a result in the log is never
   run again: after a crash, a reboot or a power cut, `crun resume` (or the boot hook, by itself)
   runs only the rest. Liveness is `pid + boot id`, so a run that silently vanished shows **DIED**
@@ -42,7 +44,7 @@ a few shell helpers on the PC that talk to it over ssh, and a read-only Qt monit
 | `host/crun-resume.service`, `host/com.farmhand.crun-resume.plist`, `host/crun.start` | Boot hooks (systemd, launchd, OpenRC) that resume unfinished runs |
 | `host/win/` | `crun.exe`, the Windows runner (C++17, Win32): source, CMake build, `crun.conf.example` |
 | `host/sweep.sh`, `host/sweep_report.sh` | Resumable seed sweeps (`xargs -P`, one result file per seed) and their summary |
-| `pc/farm-send`, `farm-status`, `farm-crun`, `farm-fetch` | PC helpers (Git Bash on Windows, Linux, macOS); hosts in `pc/farm-hosts.conf` |
+| `pc/farm-send`, `farm-free`, `farm-status`, `farm-crun`, `farm-fetch` | PC helpers (Git Bash on Windows, Linux, macOS); hosts in `pc/farm-hosts.conf` |
 | `monitor/` | FarmMonitor, the Qt 6 desktop monitor ([monitor/README.md](monitor/README.md)) |
 | `test/selftest.sh` | Local self-test of crun, sweep and the PC helpers (no remote host needed) |
 | `test/selftest-win.ps1` | Local self-test of `crun.exe` and of the PC helpers against a Windows host (no ssh server needed) |
@@ -72,6 +74,7 @@ cd ~/src/myproject
 /path/to/farmhand/pc/farm-send host1 first-run      # sends HEAD, builds, runs ctest in the background
 /path/to/farmhand/pc/farm-crun host1 wait first-run # returns when DONE or DIED (or after 9 minutes)
 /path/to/farmhand/pc/farm-status                    # every run on every host
+/path/to/farmhand/pc/farm-free                      # hosts where a foreground run would start now
 ```
 
 Not CMake? Put the commands in the project (`.crun.conf` at the top of the repository) or in the

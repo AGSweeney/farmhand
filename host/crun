@@ -546,7 +546,7 @@ wait)
     done
     sh "$ME" status "$L" 25
     ;;
-active) liveForeground ;;
+active) liveForeground; true ;;
 list) for l in $(labels); do printf '%-28s %s\n' "$l" "$(state "$l")"; done ;;
 pack)
     [ $# -ge 1 ] || die "usage: crun pack LABEL"

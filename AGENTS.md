@@ -14,6 +14,8 @@ Terms: **PC** = the user's own machine where you run. **Host** = a farm machine 
    may be used for come from the user. Never scan the network for machines.
 2. **Commit before you dispatch.** A run tests a commit (`farm-send` sends `git archive` of a
    commit, never uncommitted changes). Commit to a `wip/` branch if the work is not finished.
+   Exception: if you may not commit yet (the user or an orchestrator commits), `farm-send -w`
+   sends the working tree; the run records `<commit>+dirty`. Report such results that way.
    Report results with the commit id.
 3. **Drive the farm through the tools,** `FH/pc/farm-*` (and `crun` on the host). Use a raw ssh
    shell only for setup and for problems the tools cannot handle, and say so.
@@ -200,7 +202,11 @@ future sessions: hosts, speeds, compilers, paths, quirks. Keep personal data out
 ```
 git commit ...                                   # always first
 FH/pc/farm-send [-j JOBS] [-n NICE] [-r REF] HOST LABEL [test args]
+FH/pc/farm-send -w [-j JOBS] [-n NICE] HOST LABEL [test args]   # working tree, only if you may not commit
 ```
+
+- `-w` sends tracked files as they are now plus untracked files that `.gitignore` does not exclude
+  (deleted files left out); the run's commit is `<HEAD id>+dirty`.
 
 - LABEL: letters, digits, `_ . -`; unique and meaningful (`fix-crash-1-host1`). Reusing a label
   replaces that run's record.
@@ -234,6 +240,8 @@ FH/pc/farm-send [-j JOBS] [-n NICE] [-r REF] HOST LABEL [test args]
 ### Status
 
 ```
+FH/pc/farm-free                  # hosts with no live foreground run (exit 1 if none)
+FH/pc/farm-free -a               # every host: its live foreground run, free or unreachable
 FH/pc/farm-status                # every run on every host: label and state
 FH/pc/farm-status -j host1       # crun json: load, memory, temperature, runs with progress
 FH/pc/farm-crun host1 status L   # status file, state, last 25 log lines

@@ -222,6 +222,13 @@ bool parseBasic(const QByteArray &out, HostSnapshot &s, QString *err)
     return true;
 }
 
+QString shortCommit(const QString &commit)
+{
+    const QString dirty = "+dirty";
+    if (commit.endsWith(dirty)) return commit.left(qMin(12, int(commit.size() - dirty.size()))) + dirty;
+    return commit.left(12);
+}
+
 QString fmtDuration(qint64 s)
 {
     if (s < 0) return QString();

@@ -1,0 +1,28 @@
+#!/bin/sh
+# farm-free [-a] [HOST...]
+#   The hosts (all, or those named) with no live foreground run, one name per line, in the order
+#   of the hosts file: where a new foreground run (farm-send, NICE 0) would start now. -a: every
+#   host, with its live foreground run or "free" (or "unreachable"). Exit 1 if no host is free.
+#   Example: h=$(farm-free | head -1) && farm-send "$h" fix-123
+. "$(cd "$(dirname "$0")" && pwd)/farm-lib.sh"
+A=0
+[ "${1:-}" = -a ] && { A=1; shift; }
+case ${1:-} in -h|--help) sed -n '2,6p' "$0"; exit 0 ;; esac
+[ $# -gt 0 ] || set -- $(hostNames)
+n=0
+for h in "$@"; do
+    # older crun exits 1 when no run is live: only an ssh failure (255) or an unknown host (2) counts as unreachable
+    a=$(remote "$h" active < /dev/null 2>/dev/null); rc=$?
+    if [ $rc != 255 ] && [ $rc != 2 ]; then
+        a=$(printf '%s' "$a" | tr -d '\r')
+        if [ -z "$a" ]; then
+            n=$((n + 1))
+            if [ $A = 1 ]; then printf '%-12s free\n' "$h"; else echo "$h"; fi
+        elif [ $A = 1 ]; then
+            printf '%-12s %s\n' "$h" "$a"
+        fi
+    elif [ $A = 1 ]; then
+        printf '%-12s unreachable\n' "$h"
+    fi
+done
+[ $n -gt 0 ]

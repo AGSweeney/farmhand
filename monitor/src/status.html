@@ -125,7 +125,7 @@ function runBlock(r) {
   if (r.queue_pid) t.push('queued by pid ' + r.queue_pid);
   if (r.passed > 0) t.push(r.passed + ' passed');
   if (t.length) b.append(el('div', 'dim', t.join(' · ')));
-  const src = r.commit ? 'commit ' + String(r.commit).slice(0, 12) : r.src;
+  const src = r.commit ? 'commit ' + String(r.commit).slice(0, 12) + (String(r.commit).endsWith('+dirty') ? '+dirty' : '') : r.src;
   const extra = [src, r.args].filter(Boolean).join('   ');
   if (extra) b.append(el('div', 'dim mono', extra));
   if (r.state === 'RUNNING' && r.last_test) b.append(el('div', 'dim mono', 'last: ' + String(r.last_test).replace(/\s*\.{3,}\s*/g, ' ... ')));

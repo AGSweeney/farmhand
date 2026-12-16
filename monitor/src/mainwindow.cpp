@@ -253,7 +253,7 @@ public:
             }
             it->setText(4, fmtDuration(r.elapsedS));
             it->setText(5, r.state == "RUNNING" ? (r.etaS >= 0 ? "~" + fmtDuration(r.etaS) : QString("?")) : QString());
-            it->setText(6, r.commit.isEmpty() ? r.src : r.commit.left(12));
+            it->setText(6, r.commit.isEmpty() ? r.src : shortCommit(r.commit));
             it->setToolTip(6, r.commit.isEmpty() ? r.src : r.commit + "\n" + r.src);
             if (r.state == "QUEUED" && !r.after.isEmpty()) it->setText(5, "after " + r.after);
             it->setText(7, r.args);
